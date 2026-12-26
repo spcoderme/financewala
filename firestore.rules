@@ -1,0 +1,607 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Core Primitives ----------
+    function isValidId(id) {
+      return id is string && id.size() >= 2 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidMobile(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{10}$');
+    }
+
+    function isValidDateStr(val) {
+      return val is string && val.size() >= 8 && val.size() <= 20;
+    }
+
+    // Bootstrapped Platform Super Admin
+    function isSuperAdminEmail() {
+      return isVerifiedUser() && request.auth.token.email == 'spcoderme@gmail.com';
+    }
+
+    function authProfilePath() {
+      return /databases/$(database)/documents/authProfiles/$(request.auth.uid);
+    }
+
+    function hasAuthProfile() {
+      return isVerifiedUser() && exists(authProfilePath());
+    }
+
+    function myProfile() {
+      return get(authProfilePath()).data;
+    }
+
+    function myTenantId() {
+      return myProfile().tenant_id;
+    }
+
+    function myAppUserId() {
+      return myProfile().appUserId;
+    }
+
+    function myRole() {
+      return myProfile().role;
+    }
+
+    // Super Admin can manage tenants/plans/PIN resets, NEVER mutate tenant customer/loan/payment/expense ledgers
+    function isActiveSuperAdmin() {
+      return isSuperAdminEmail() && (!hasAuthProfile() || myRole() == 'super_admin');
+    }
+
+    function tenantPath(tid) {
+      return /databases/$(database)/documents/tenants/$(tid);
+    }
+
+    function isTenantActiveAndValid(tid) {
+      return exists(tenantPath(tid)) &&
+        get(tenantPath(tid)).data.status == 'active' &&
+        get(tenantPath(tid)).data.expiresAt > request.time;
+    }
+
+    function isTenantOwner(tid) {
+      return hasAuthProfile() &&
+        myRole() == 'owner' &&
+        myTenantId() == tid &&
+        isTenantActiveAndValid(tid);
+    }
+
+    function isTenantCollector(tid) {
+      return hasAuthProfile() &&
+        myRole() == 'collector' &&
+        myTenantId() == tid &&
+        isTenantActiveAndValid(tid);
+    }
+
+    function isTenantMemberForRead(tid) {
+      return hasAuthProfile() && myTenantId() == tid;
+    }
+
+    // ---------- Entity Validation Blueprints ----------
+    function isValidTenant(data) {
+      return data.keys().hasAll([
+          'id', 'financeName', 'ownerName', 'mobile', 'plan',
+          'expiresAt', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'financeName', 'ownerName', 'mobile', 'ownerEmail', 'plan',
+          'expiresAt', 'status', 'customerCount', 'loanCount', 'paymentCount',
+          'totalDisbursed', 'totalCollected', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidString(data.financeName, 2, 120) &&
+        isValidString(data.ownerName, 2, 100) &&
+        isValidMobile(data.mobile) &&
+        (!('ownerEmail' in data) || isValidString(data.ownerEmail, 0, 160)) &&
+        data.plan in ['trial_14', 'monthly', 'yearly'] &&
+        data.expiresAt is timestamp &&
+        data.status in ['active', 'blocked'] &&
+        (!('customerCount' in data) || (data.customerCount is number && data.customerCount >= 0)) &&
+        (!('loanCount' in data) || (data.loanCount is number && data.loanCount >= 0)) &&
+        (!('paymentCount' in data) || (data.paymentCount is number && data.paymentCount >= 0)) &&
+        (!('totalDisbursed' in data) || (data.totalDisbursed is number && data.totalDisbursed >= 0)) &&
+        (!('totalCollected' in data) || (data.totalCollected is number && data.totalCollected >= 0)) &&
+        isValidString(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAppUser(data) {
+      return data.keys().hasAll([
+          'id', 'tenant_id', 'name', 'mobile', 'pinHash',
+          'role', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenant_id', 'name', 'mobile', 'email', 'pinHash',
+          'role', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.tenant_id) &&
+        isValidString(data.name, 2, 100) &&
+        isValidMobile(data.mobile) &&
+        (!('email' in data) || isValidString(data.email, 0, 160)) &&
+        isValidString(data.pinHash, 32, 160) &&
+        data.role in ['super_admin', 'owner', 'collector'] &&
+        data.status in ['active', 'blocked'] &&
+        isValidString(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuthProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'tenant_id', 'appUserId', 'role',
+          'name', 'mobile', 'email', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'tenant_id', 'appUserId', 'role',
+          'name', 'mobile', 'email', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidId(data.tenant_id) &&
+        isValidId(data.appUserId) &&
+        data.role in ['super_admin', 'owner', 'collector'] &&
+        isValidString(data.name, 2, 100) &&
+        isValidMobile(data.mobile) &&
+        isValidString(data.email, 3, 160) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInvite(data) {
+      return data.keys().hasAll([
+          'email', 'tenant_id', 'appUserId', 'role',
+          'name', 'mobile', 'createdBy', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'email', 'tenant_id', 'appUserId', 'role',
+          'name', 'mobile', 'createdBy', 'createdAt'
+        ]) &&
+        isValidString(data.email, 5, 160) &&
+        isValidId(data.tenant_id) &&
+        isValidId(data.appUserId) &&
+        data.role in ['owner', 'collector'] &&
+        isValidString(data.name, 2, 100) &&
+        isValidMobile(data.mobile) &&
+        isValidString(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCustomer(data) {
+      return data.keys().hasAll([
+          'id', 'tenant_id', 'name', 'mobile', 'area',
+          'assignedCollectorId', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenant_id', 'name', 'mobile', 'area', 'address',
+          'assignedCollectorId', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.tenant_id) &&
+        isValidString(data.name, 2, 100) &&
+        isValidMobile(data.mobile) &&
+        isValidString(data.area, 1, 100) &&
+        (!('address' in data) || isValidString(data.address, 0, 240)) &&
+        isValidString(data.assignedCollectorId, 0, 80) &&
+        data.status in ['active', 'completed'] &&
+        isValidString(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLoan(data) {
+      return data.keys().hasAll([
+          'id', 'tenant_id', 'customerId', 'customerName', 'customerMobile',
+          'customerArea', 'assignedCollectorId', 'fileAmount', 'disbursedAmount',
+          'frequency', 'installmentAmount', 'paidAmount', 'startDate',
+          'totalDays', 'completedDays', 'overdueDays', 'todayDue',
+          'todayPaidAmount', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenant_id', 'customerId', 'customerName', 'customerMobile',
+          'customerArea', 'assignedCollectorId', 'fileAmount', 'disbursedAmount',
+          'frequency', 'installmentAmount', 'paidAmount', 'startDate',
+          'totalDays', 'completedDays', 'overdueDays', 'todayDue',
+          'todayPaidAmount', 'lastPaymentDate', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.tenant_id) &&
+        isValidId(data.customerId) &&
+        isValidString(data.customerName, 2, 100) &&
+        isValidMobile(data.customerMobile) &&
+        isValidString(data.customerArea, 1, 100) &&
+        isValidString(data.assignedCollectorId, 0, 80) &&
+        data.fileAmount is number && data.fileAmount > 0 && data.fileAmount <= 50000000 &&
+        data.disbursedAmount is number && data.disbursedAmount > 0 && data.disbursedAmount <= data.fileAmount &&
+        data.frequency in ['daily', 'weekly'] &&
+        data.installmentAmount is number && data.installmentAmount > 0 && data.installmentAmount <= data.fileAmount &&
+        data.paidAmount is number && data.paidAmount >= 0 && data.paidAmount <= data.fileAmount &&
+        isValidDateStr(data.startDate) &&
+        data.totalDays is number && data.totalDays >= 1 && data.totalDays <= 3650 &&
+        data.completedDays is number && data.completedDays >= 0 && data.completedDays <= data.totalDays &&
+        data.overdueDays is number && data.overdueDays >= 0 && data.overdueDays <= 3650 &&
+        data.todayDue is bool &&
+        data.todayPaidAmount is number && data.todayPaidAmount >= 0 && data.todayPaidAmount <= data.fileAmount &&
+        (!('lastPaymentDate' in data) || isValidString(data.lastPaymentDate, 0, 20)) &&
+        data.status in ['active', 'completed'] &&
+        isValidString(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll([
+          'id', 'tenant_id', 'loanId', 'customerId', 'customerName',
+          'collectedByUserId', 'collectedByName', 'amount', 'paymentDate',
+          'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenant_id', 'loanId', 'customerId', 'customerName',
+          'collectedByUserId', 'collectedByName', 'amount', 'paymentDate',
+          'note', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.tenant_id) &&
+        isValidId(data.loanId) &&
+        isValidId(data.customerId) &&
+        isValidString(data.customerName, 2, 100) &&
+        isValidId(data.collectedByUserId) &&
+        isValidString(data.collectedByName, 2, 100) &&
+        data.amount is number && data.amount > 0 && data.amount <= 50000000 &&
+        isValidDateStr(data.paymentDate) &&
+        (!('note' in data) || isValidString(data.note, 0, 200)) &&
+        data.status in ['recorded', 'corrected'] &&
+        isValidString(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExpense(data) {
+      return data.keys().hasAll([
+          'id', 'tenant_id', 'title', 'amount', 'category',
+          'expenseDate', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenant_id', 'title', 'amount', 'category',
+          'expenseDate', 'note', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.tenant_id) &&
+        isValidString(data.title, 2, 120) &&
+        data.amount is number && data.amount > 0 && data.amount <= 10000000 &&
+        isValidString(data.category, 1, 60) &&
+        isValidDateStr(data.expenseDate) &&
+        (!('note' in data) || isValidString(data.note, 0, 200)) &&
+        isValidString(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // ---------- Collection 1: /tenants/{tenantId} ----------
+    match /tenants/{tenantId} {
+      allow get: if isValidId(tenantId) && (
+        isSuperAdminEmail() ||
+        isTenantMemberForRead(tenantId)
+      );
+      allow list: if isSuperAdminEmail() || (
+        hasAuthProfile() && existing().id == myTenantId()
+      );
+      allow create: if isValidId(tenantId) &&
+        isActiveSuperAdmin() &&
+        isValidTenant(incoming()) &&
+        incoming().id == tenantId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(tenantId) &&
+        isValidTenant(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Super Admin manages plan, expiry, status, name, owner details
+          (isActiveSuperAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'financeName', 'ownerName', 'mobile', 'ownerEmail',
+              'plan', 'expiresAt', 'status', 'customerCount',
+              'loanCount', 'paymentCount', 'totalDisbursed', 'totalCollected', 'updatedAt'
+            ])
+          ) ||
+          // Tenant owner may only update usage counters reflecting their own tenant data
+          (isTenantOwner(tenantId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'customerCount', 'loanCount', 'paymentCount',
+              'totalDisbursed', 'totalCollected', 'updatedAt'
+            ])
+          ) ||
+          // Collector may only update payment counters on payment entry
+          (isTenantCollector(tenantId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'paymentCount', 'totalCollected', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false; // Never delete tenant data
+    }
+
+    // ---------- Collection 2: /users/{userId} ----------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (
+        isSuperAdminEmail() ||
+        (hasAuthProfile() && existing().tenant_id == myTenantId())
+      );
+      allow list: if isSuperAdminEmail() || (
+        hasAuthProfile() && existing().tenant_id == myTenantId()
+      );
+      allow create: if isValidId(userId) &&
+        isValidAppUser(incoming()) &&
+        incoming().id == userId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          (isActiveSuperAdmin() && incoming().role in ['super_admin', 'owner', 'collector']) ||
+          (isTenantOwner(incoming().tenant_id) && incoming().role == 'collector')
+        );
+      allow update: if isValidId(userId) &&
+        isValidAppUser(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().tenant_id == existing().tenant_id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Super Admin resets PIN, updates status/name/email
+          (isActiveSuperAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'mobile', 'email', 'pinHash', 'status', 'updatedAt'
+            ])
+          ) ||
+          // Finance Owner manages collectors in their own tenant only
+          (isTenantOwner(existing().tenant_id) &&
+            existing().role == 'collector' &&
+            incoming().role == 'collector' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'mobile', 'email', 'pinHash', 'status', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false; // Preserve audit trail; block instead of delete
+    }
+
+    // ---------- Collection 3: /authProfiles/{uid} ----------
+    match /authProfiles/{uid} {
+      allow get: if isValidId(uid) && isVerifiedUser() && (
+        request.auth.uid == uid || isSuperAdminEmail()
+      );
+      allow list: if false;
+      allow create: if isValidId(uid) &&
+        isVerifiedUser() &&
+        isValidAuthProfile(incoming()) &&
+        incoming().uid == uid &&
+        incoming().updatedAt == request.time && (
+          // Bootstrapped Super Admin can bind their own profile or switch preview persona
+          (isSuperAdminEmail() && request.auth.uid == uid) ||
+          // Invited user can claim ONLY their exact invite
+          (request.auth.uid == uid &&
+            incoming().email == request.auth.token.email &&
+            exists(/databases/$(database)/documents/invites/$(request.auth.token.email)) &&
+            get(/databases/$(database)/documents/invites/$(request.auth.token.email)).data.tenant_id == incoming().tenant_id &&
+            get(/databases/$(database)/documents/invites/$(request.auth.token.email)).data.appUserId == incoming().appUserId &&
+            get(/databases/$(database)/documents/invites/$(request.auth.token.email)).data.role == incoming().role
+          )
+        );
+      allow update: if isValidId(uid) &&
+        isVerifiedUser() &&
+        isValidAuthProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        // Super Admin can switch their own session context between super_admin / owner / collector for demo/testing
+        (isSuperAdminEmail() && request.auth.uid == uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'tenant_id', 'appUserId', 'role', 'name', 'mobile', 'email', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+    }
+
+    // ---------- Collection 4: /invites/{emailKey} ----------
+    match /invites/{emailKey} {
+      allow get: if isVerifiedUser() && (
+        isSuperAdminEmail() ||
+        request.auth.token.email == emailKey
+      );
+      allow list: if isSuperAdminEmail() || (
+        hasAuthProfile() && myRole() == 'owner' && existing().tenant_id == myTenantId()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidInvite(incoming()) &&
+        incoming().email == emailKey &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time && (
+          isActiveSuperAdmin() ||
+          (isTenantOwner(incoming().tenant_id) && incoming().role == 'collector')
+        );
+      allow update: if false;
+      allow delete: if isVerifiedUser() && (
+        isActiveSuperAdmin() ||
+        (hasAuthProfile() && myRole() == 'owner' && existing().tenant_id == myTenantId()) ||
+        request.auth.token.email == emailKey
+      );
+    }
+
+    // ---------- Collection 5: /customers/{customerId} ----------
+    match /customers/{customerId} {
+      // STRICT tenant_id isolation. Super Admin sees aggregate usage on /tenants only.
+      allow get: if isValidId(customerId) && (
+        isTenantOwner(existing().tenant_id) ||
+        (isTenantCollector(existing().tenant_id) && existing().assignedCollectorId == myAppUserId())
+      );
+      allow list: if hasAuthProfile() &&
+        existing().tenant_id == myTenantId() && (
+          myRole() == 'owner' ||
+          (myRole() == 'collector' && existing().assignedCollectorId == myAppUserId())
+        );
+      allow create: if isValidId(customerId) &&
+        isValidCustomer(incoming()) &&
+        incoming().id == customerId &&
+        isTenantOwner(incoming().tenant_id) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(customerId) &&
+        isValidCustomer(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().tenant_id == existing().tenant_id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isTenantOwner(existing().tenant_id) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'mobile', 'area', 'address', 'assignedCollectorId', 'status', 'updatedAt'
+        ]);
+      allow delete: if false; // Never delete customer records (mark completed)
+    }
+
+    // ---------- Collection 6: /loans/{loanId} ----------
+    match /loans/{loanId} {
+      allow get: if isValidId(loanId) && (
+        isTenantOwner(existing().tenant_id) ||
+        (isTenantCollector(existing().tenant_id) && existing().assignedCollectorId == myAppUserId())
+      );
+      allow list: if hasAuthProfile() &&
+        existing().tenant_id == myTenantId() && (
+          myRole() == 'owner' ||
+          (myRole() == 'collector' && existing().assignedCollectorId == myAppUserId())
+        );
+      allow create: if isValidId(loanId) &&
+        isValidLoan(incoming()) &&
+        incoming().id == loanId &&
+        isTenantOwner(incoming().tenant_id) &&
+        exists(/databases/$(database)/documents/customers/$(incoming().customerId)) &&
+        get(/databases/$(database)/documents/customers/$(incoming().customerId)).data.tenant_id == incoming().tenant_id &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(loanId) &&
+        isValidLoan(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().tenant_id == existing().tenant_id &&
+        incoming().customerId == existing().customerId &&
+        incoming().fileAmount == existing().fileAmount &&
+        incoming().disbursedAmount == existing().disbursedAmount &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Owner can update collection progress, assignment, customer label, overdue, status
+          (isTenantOwner(existing().tenant_id) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'customerName', 'customerMobile', 'customerArea',
+              'assignedCollectorId', 'paidAmount', 'completedDays',
+              'overdueDays', 'todayDue', 'todayPaidAmount',
+              'lastPaymentDate', 'status', 'updatedAt'
+            ])
+          ) ||
+          // Collector can ONLY record collection progress on assigned loans
+          (isTenantCollector(existing().tenant_id) &&
+            existing().assignedCollectorId == myAppUserId() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'paidAmount', 'completedDays', 'overdueDays',
+              'todayPaidAmount', 'lastPaymentDate', 'status', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false; // Preserve complete ledger history
+    }
+
+    // ---------- Collection 7: /payments/{paymentId} ----------
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (
+        isTenantOwner(existing().tenant_id) ||
+        (isTenantCollector(existing().tenant_id) && existing().collectedByUserId == myAppUserId())
+      );
+      allow list: if hasAuthProfile() &&
+        existing().tenant_id == myTenantId() && (
+          myRole() == 'owner' ||
+          (myRole() == 'collector' && existing().collectedByUserId == myAppUserId())
+        );
+      allow create: if isValidId(paymentId) &&
+        isValidPayment(incoming()) &&
+        incoming().id == paymentId &&
+        exists(/databases/$(database)/documents/loans/$(incoming().loanId)) &&
+        get(/databases/$(database)/documents/loans/$(incoming().loanId)).data.tenant_id == incoming().tenant_id &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isTenantOwner(incoming().tenant_id) ||
+          (isTenantCollector(incoming().tenant_id) &&
+            incoming().collectedByUserId == myAppUserId() &&
+            get(/databases/$(database)/documents/loans/$(incoming().loanId)).data.assignedCollectorId == myAppUserId()
+          )
+        );
+      allow update: if isValidId(paymentId) &&
+        isValidPayment(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().tenant_id == existing().tenant_id &&
+        incoming().loanId == existing().loanId &&
+        incoming().customerId == existing().customerId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isTenantOwner(existing().tenant_id) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'amount', 'note', 'status', 'updatedAt'
+        ]);
+      allow delete: if false; // Never delete payments; correct via update status='corrected'
+    }
+
+    // ---------- Collection 8: /expenses/{expenseId} ----------
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isTenantOwner(existing().tenant_id);
+      allow list: if hasAuthProfile() &&
+        myRole() == 'owner' &&
+        existing().tenant_id == myTenantId();
+      allow create: if isValidId(expenseId) &&
+        isValidExpense(incoming()) &&
+        incoming().id == expenseId &&
+        isTenantOwner(incoming().tenant_id) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(expenseId) &&
+        isValidExpense(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().tenant_id == existing().tenant_id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isTenantOwner(existing().tenant_id) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'amount', 'category', 'expenseDate', 'note', 'updatedAt'
+        ]);
+      allow delete: if isValidId(expenseId) && isTenantOwner(existing().tenant_id);
+    }
+  }
+}

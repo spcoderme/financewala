@@ -1,0 +1,6 @@
+{
+  "name": "तुषार जाधव फायनान्स",
+  "description": "तुषार जाधव फायनान्स — रोज आणि आठवडा हप्ता वसुली व हिशेब व्यवस्थापन ॲप.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

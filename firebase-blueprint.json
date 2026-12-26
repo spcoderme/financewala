@@ -1,0 +1,203 @@
+{
+  "entities": {
+    "Tenant": {
+      "title": "Tenant",
+      "description": "A finance business account isolated from all other finance businesses.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "financeName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "ownerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "mobile": { "type": "string", "pattern": "^[0-9]{10}$", "minLength": 10, "maxLength": 10 },
+        "ownerEmail": { "type": "string", "maxLength": 160 },
+        "plan": { "type": "string", "enum": ["trial_14", "monthly", "yearly"] },
+        "expiresAt": { "type": "string", "format": "date-time", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["active", "blocked"] },
+        "customerCount": { "type": "number" },
+        "loanCount": { "type": "number" },
+        "paymentCount": { "type": "number" },
+        "totalDisbursed": { "type": "number" },
+        "totalCollected": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "financeName", "ownerName", "mobile", "plan", "expiresAt", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AppUser": {
+      "title": "AppUser",
+      "description": "A user belonging to a tenant or the platform super admin, with hashed PIN.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenant_id": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "mobile": { "type": "string", "pattern": "^[0-9]{10}$", "minLength": 10, "maxLength": 10 },
+        "email": { "type": "string", "maxLength": 160 },
+        "pinHash": { "type": "string", "minLength": 32, "maxLength": 160 },
+        "role": { "type": "string", "enum": ["super_admin", "owner", "collector"] },
+        "status": { "type": "string", "enum": ["active", "blocked"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenant_id", "name", "mobile", "pinHash", "role", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AuthProfile": {
+      "title": "AuthProfile",
+      "description": "Binds a verified Firebase Auth UID to its active tenant_id, role, and AppUser ID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "tenant_id": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appUserId": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["super_admin", "owner", "collector"] },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "mobile": { "type": "string", "pattern": "^[0-9]{10}$", "minLength": 10, "maxLength": 10 },
+        "email": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "tenant_id", "appUserId", "role", "name", "mobile", "email", "updatedAt"]
+    },
+    "Invite": {
+      "title": "Invite",
+      "description": "One-time email invite created by Super Admin or Tenant Owner to link a Google sign-in.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 5, "maxLength": 160 },
+        "tenant_id": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "appUserId": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["owner", "collector"] },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "mobile": { "type": "string", "pattern": "^[0-9]{10}$", "minLength": 10, "maxLength": 10 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "tenant_id", "appUserId", "role", "name", "mobile", "createdBy", "createdAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "A finance customer scoped strictly to a single tenant_id.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenant_id": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "mobile": { "type": "string", "pattern": "^[0-9]{10}$", "minLength": 10, "maxLength": 10 },
+        "area": { "type": "string", "maxLength": 100 },
+        "address": { "type": "string", "maxLength": 240 },
+        "assignedCollectorId": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["active", "completed"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenant_id", "name", "mobile", "area", "assignedCollectorId", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Loan": {
+      "title": "Loan",
+      "description": "A finance file/loan (80% disbursed, /100 daily, *7 weekly) scoped to a single tenant_id.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenant_id": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "customerMobile": { "type": "string", "pattern": "^[0-9]{10}$", "minLength": 10, "maxLength": 10 },
+        "customerArea": { "type": "string", "maxLength": 100 },
+        "assignedCollectorId": { "type": "string", "maxLength": 80 },
+        "fileAmount": { "type": "number" },
+        "disbursedAmount": { "type": "number" },
+        "frequency": { "type": "string", "enum": ["daily", "weekly"] },
+        "installmentAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "totalDays": { "type": "number" },
+        "completedDays": { "type": "number" },
+        "overdueDays": { "type": "number" },
+        "todayDue": { "type": "boolean" },
+        "todayPaidAmount": { "type": "number" },
+        "lastPaymentDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["active", "completed"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenant_id", "customerId", "customerName", "customerMobile", "customerArea", "assignedCollectorId", "fileAmount", "disbursedAmount", "frequency", "installmentAmount", "paidAmount", "startDate", "totalDays", "completedDays", "overdueDays", "todayDue", "todayPaidAmount", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "A recorded installment payment strictly scoped to a tenant_id.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenant_id": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "loanId": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "collectedByUserId": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "collectedByName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "amount": { "type": "number" },
+        "paymentDate": { "type": "string", "maxLength": 20 },
+        "note": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["recorded", "corrected"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenant_id", "loanId", "customerId", "customerName", "collectedByUserId", "collectedByName", "amount", "paymentDate", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "A tenant-scoped business expense record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenant_id": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "amount": { "type": "number" },
+        "category": { "type": "string", "maxLength": 60 },
+        "expenseDate": { "type": "string", "maxLength": 20 },
+        "note": { "type": "string", "maxLength": 200 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenant_id", "title", "amount", "category", "expenseDate", "createdBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/tenants/{tenantId}": {
+      "schema": { "$ref": "Tenant" },
+      "description": "Finance business accounts with plan, expiry, and status."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "AppUser" },
+      "description": "Tenant owners, collectors, and super admin records with hashed PINs."
+    },
+    "/authProfiles/{uid}": {
+      "schema": { "$ref": "AuthProfile" },
+      "description": "Verified Firebase Auth UID mapping to tenant_id and role."
+    },
+    "/invites/{emailKey}": {
+      "schema": { "$ref": "Invite" },
+      "description": "Email-based one-time invites binding Google login to tenant_id and role."
+    },
+    "/customers/{customerId}": {
+      "schema": { "$ref": "Customer" },
+      "description": "Customer records strictly isolated by tenant_id."
+    },
+    "/loans/{loanId}": {
+      "schema": { "$ref": "Loan" },
+      "description": "Finance loan files strictly isolated by tenant_id."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "Payment" },
+      "description": "Installment payment ledger strictly isolated by tenant_id."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "Expense" },
+      "description": "Business expense records strictly isolated by tenant_id."
+    }
+  }
+}
