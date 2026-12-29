@@ -8,10 +8,13 @@ import {
   LogOut,
   BarChart3,
   ArrowRight,
-  ShieldCheck,
+  SlidersHorizontal,
+  MessageCircle,
   X,
 } from 'lucide-react';
-import { AppUserRecord, PlanType, TenantRecord } from '../types';
+import { BrandLogo } from './BrandLogo';
+import { HaptaPlanModal } from './HaptaPlanModal';
+import { AppUserRecord, HaptaConfig, PlanType, TenantRecord } from '../types';
 import {
   formatRupeeMr,
   formatTimestampMr,
@@ -22,10 +25,13 @@ import {
 } from '../utils/marathi';
 import {
   createTenantWithOwner,
+  getTenantHaptaConfig,
   resetUserPin,
   seedExampleTusharTenant,
+  updateTenantHaptaConfig,
   updateTenantPlan,
   updateTenantStatus,
+  updateUserWhatsAppMobile,
 } from '../services/firestoreService';
 import { EXAMPLE_TENANT_SEED } from '../data/sampleData';
 import { isValidMobileNumber } from '../utils/pinHash';
@@ -54,6 +60,8 @@ export function SuperAdminPanel({
   const [activeTab, setActiveTab] = useState<'tenants' | 'reports'>('tenants');
   const [showCreate, setShowCreate] = useState(false);
   const [pinModalUser, setPinModalUser] = useState<{ user: AppUserRecord; financeName: string } | null>(null);
+  const [waModalUser, setWaModalUser] = useState<{ user: AppUserRecord; financeName: string } | null>(null);
+  const [haptaModalTenant, setHaptaModalTenant] = useState<TenantRecord | null>(null);
   const [seedPinModal, setSeedPinModal] = useState(false);
 
   // Create Tenant Form
@@ -66,8 +74,10 @@ export function SuperAdminPanel({
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  // Reset PIN Form
+  // Reset PIN & WhatsApp Mobile Forms
   const [newPin, setNewPin] = useState('');
+  const [newWaMobile, setNewWaMobile] = useState('');
+  const [waFormError, setWaFormError] = useState('');
   const [seedPin, setSeedPin] = useState('');
 
   const hasTusharSeed = tenants.some((t) => t.id === EXAMPLE_TENANT_SEED.tenantId);
@@ -135,7 +145,7 @@ export function SuperAdminPanel({
       setSeedPin('');
       setSeedPinModal(false);
       await onRefresh();
-      onToast('तुषार जाधव फायनान्स हे उदाहरण खाते तयार झाले.');
+      onToast('सुरज पवार फायनान्स हे उदाहरण खाते तयार झाले.');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'उदाहरण खाते तयार करताना अडचण आली.');
     } finally {
@@ -181,13 +191,47 @@ export function SuperAdminPanel({
     }
   };
 
+  const openWaModal = (user: AppUserRecord, fName: string) => {
+    setWaModalUser({ user, financeName: fName });
+    setNewWaMobile(user.mobile);
+    setWaFormError('');
+  };
+
+  const handleUpdateWhatsApp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!waModalUser) return;
+    setWaFormError('');
+    if (!isValidMobileNumber(newWaMobile)) {
+      setWaFormError('कृपया योग्य १० अंकी व्हॉट्सॲप नंबर टाका.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await updateUserWhatsAppMobile({
+        userId: waModalUser.user.id,
+        tenantId: waModalUser.user.tenant_id,
+        role: waModalUser.user.role,
+        mobile: newWaMobile,
+      });
+      const updatedName = waModalUser.user.name;
+      setWaModalUser(null);
+      setNewWaMobile('');
+      await onRefresh();
+      onToast(`${updatedName} यांचा व्हॉट्सॲप नंबर अपडेट झाला.`);
+    } catch (err) {
+      setWaFormError(err instanceof Error ? err.message : 'व्हॉट्सॲप नंबर अपडेट करताना अडचण आली.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div className="min-h-dvh bg-[#F6F8F7] text-[#0F1F1B] flex flex-col">
       {/* Compact Header */}
       <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-[#E2E8E5]">
         <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2 min-w-0">
-            <ShieldCheck className="w-5 h-5 text-[#0B5D46] shrink-0" />
+          <div className="flex items-center gap-2.5 min-w-0">
+            <BrandLogo size="sm" />
             <span className="text-[18px] sm:text-[20px] font-bold tracking-tight truncate">
               Super Admin पॅनेल
             </span>
@@ -222,7 +266,7 @@ export function SuperAdminPanel({
                 onClick={() => setSeedPinModal(true)}
                 className="min-h-[48px] px-4 rounded-xl border border-[#0B5D46] text-[#0B5D46] bg-white font-semibold text-[14px] hover:bg-[#E8F3EF] cursor-pointer whitespace-nowrap"
               >
-                उदाहरण खाते तयार करा (तुषार जाधव)
+                उदाहरण खाते तयार करा (सुरज पवार)
               </button>
             )}
             <button
@@ -303,7 +347,7 @@ export function SuperAdminPanel({
             <div>
               <h2 className="text-[19px] font-bold">अजून एकही फायनान्स खाते नाही</h2>
               <p className="text-[14px] text-[#52645F] mt-1">
-                सुरुवातीसाठी पहिले उदाहरण खाते (तुषार जाधव फायनान्स) तयार करा.
+                सुरुवातीसाठी पहिले उदाहरण खाते (सुरज पवार फायनान्स) तयार करा.
               </p>
             </div>
             <button
@@ -311,7 +355,7 @@ export function SuperAdminPanel({
               onClick={() => setSeedPinModal(true)}
               className="min-h-[48px] px-6 rounded-xl bg-[#0B5D46] text-white font-bold text-[15px] hover:bg-[#084735] cursor-pointer"
             >
-              तुषार जाधव फायनान्स तयार करा
+              सुरज पवार फायनान्स तयार करा
             </button>
           </div>
         ) : activeTab === 'tenants' ? (
@@ -367,6 +411,35 @@ export function SuperAdminPanel({
                     </div>
                   </div>
 
+                  {/* Active Hapta Plan Rule Line */}
+                  {(() => {
+                    const hCfg = getTenantHaptaConfig(tenant);
+                    const freqText =
+                      hCfg.allowedFrequencies.length === 2
+                        ? 'रोज व आठवडा'
+                        : hCfg.allowedFrequencies[0] === 'daily'
+                        ? 'फक्त रोज'
+                        : 'फक्त आठवडा';
+                    return (
+                      <div className="bg-[#F6F8F7] rounded-xl px-3.5 py-2.5 text-[13px] text-[#334842] flex items-center flex-wrap gap-x-2 gap-y-1">
+                        <span className="font-semibold text-[#0B5D46]">हप्ता नियम:</span>
+                        <span className="num-tabular">
+                          हातात {toDevanagariDigits(hCfg.disbursedPercent)}%
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="num-tabular">
+                          {toDevanagariDigits(hCfg.totalDays)} दिवस
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{freqText}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="num-tabular">
+                          फाईल: {formatRupeeMr(hCfg.minFileAmount)}–{formatRupeeMr(hCfg.maxFileAmount)}
+                        </span>
+                      </div>
+                    );
+                  })()}
+
                   {/* Action Controls */}
                   <div className="pt-3 border-t border-[#EEF2F0] flex flex-wrap items-center gap-2.5">
                     <select
@@ -402,6 +475,26 @@ export function SuperAdminPanel({
                       )}
                     </button>
 
+                    <button
+                      type="button"
+                      onClick={() => setHaptaModalTenant(tenant)}
+                      className="min-h-[44px] px-3.5 rounded-xl border border-[#0B5D46]/35 bg-[#F4FAF8] text-[#0B5D46] text-[14px] font-semibold inline-flex items-center gap-1.5 hover:bg-[#E8F3EF] cursor-pointer whitespace-nowrap"
+                    >
+                      <SlidersHorizontal className="w-4 h-4" />
+                      <span>हप्ता प्लॅन</span>
+                    </button>
+
+                    {ownerUser && (
+                      <button
+                        type="button"
+                        onClick={() => openWaModal(ownerUser, tenant.financeName)}
+                        className="min-h-[44px] px-3.5 rounded-xl border border-[#25D366]/40 bg-[#F0FDF4] text-[#15803D] text-[14px] font-semibold inline-flex items-center gap-1.5 hover:bg-[#DCFCE7] cursor-pointer whitespace-nowrap"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                        <span>व्हॉट्सॲप नंबर</span>
+                      </button>
+                    )}
+
                     {ownerUser && (
                       <button
                         type="button"
@@ -425,13 +518,38 @@ export function SuperAdminPanel({
                     )}
 
                     {collectorUsers.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenAsCollector(tenant, collectorUsers[0])}
-                        className="min-h-[44px] px-3.5 rounded-xl border border-[#D8E0DD] bg-white text-[#334842] text-[14px] font-semibold inline-flex items-center gap-1.5 hover:bg-[#F3F6F5] cursor-pointer whitespace-nowrap"
-                      >
-                        <span>Collector दृश्य ({collectorUsers[0].name})</span>
-                      </button>
+                      <div className="w-full pt-2.5 mt-1 border-t border-[#F0F3F2] flex flex-wrap items-center gap-2">
+                        <span className="text-[12px] font-semibold text-[#52645F]">
+                          Collection Boy:
+                        </span>
+                        {collectorUsers.map((col) => (
+                          <div
+                            key={col.id}
+                            className="inline-flex items-center gap-1.5 bg-[#F6F8F7] border border-[#E2E8E5] rounded-xl pl-2.5 pr-1 py-1 text-[13px]"
+                          >
+                            <span className="font-semibold text-[#0F1F1B]">{col.name}</span>
+                            <span className="text-[#52645F] num-tabular">
+                              {toDevanagariDigits(col.mobile)}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`${col.name} व्हॉट्सॲप नंबर बदला`}
+                              onClick={() => openWaModal(col, tenant.financeName)}
+                              className="h-8 px-2 rounded-lg bg-[#DCFCE7] text-[#15803D] font-semibold inline-flex items-center gap-1 hover:bg-[#BBF7D0] cursor-pointer"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              <span>बदला</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenAsCollector(tenant, col)}
+                              className="h-8 px-2 rounded-lg bg-white border border-[#D8E0DD] text-[#334842] font-semibold hover:bg-[#EEF2F0] cursor-pointer"
+                            >
+                              दृश्य
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -657,7 +775,89 @@ export function SuperAdminPanel({
         </div>
       )}
 
-      {/* Seed First Example Account Modal (तुषार जाधव फायनान्स) */}
+      {/* Update WhatsApp Number Modal */}
+      {waModalUser && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
+          <button
+            type="button"
+            aria-label="बंद करा"
+            onClick={() => setWaModalUser(null)}
+            className="fixed inset-0 bg-[#0F1F1B]/45 backdrop-blur-[2px] cursor-pointer"
+          />
+          <form
+            onSubmit={handleUpdateWhatsApp}
+            className="relative w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-[19px] font-bold">व्हॉट्सॲप नंबर बदला</h2>
+              <button
+                type="button"
+                onClick={() => setWaModalUser(null)}
+                className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-[#F1F4F3] cursor-pointer"
+                aria-label="बंद करा"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="bg-[#F6F8F7] rounded-xl p-3.5 text-[14px] space-y-0.5">
+              <div className="font-bold text-[#0F1F1B]">{waModalUser.user.name}</div>
+              <div className="text-[13px] text-[#52645F]">
+                {waModalUser.financeName} ·{' '}
+                {waModalUser.user.role === 'owner' ? 'Finance Owner' : 'Collection Boy'}
+              </div>
+              <div className="text-[13px] text-[#52645F] num-tabular">
+                सध्याचा नंबर: {toDevanagariDigits(waModalUser.user.mobile)}
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-[14px] font-semibold text-[#334842]">
+                नवीन १० अंकी व्हॉट्सॲप नंबर *
+              </label>
+              <input
+                type="tel"
+                inputMode="numeric"
+                maxLength={10}
+                autoFocus
+                required
+                value={newWaMobile}
+                onChange={(e) => setNewWaMobile(e.target.value.replace(/\D/g, ''))}
+                placeholder="98XXXXXXXX"
+                className="w-full h-14 px-4 text-center text-2xl tracking-[0.12em] font-bold border border-[#D8E0DD] bg-[#F6F8F7] rounded-xl focus:outline-none focus:border-[#0B5D46] focus:bg-white num-tabular"
+              />
+              {waModalUser.user.role === 'owner' && (
+                <p className="text-[12px] text-[#52645F]">
+                  हा नंबर सर्व व्हॉट्सॲप पावत्या, आठवण संदेश व सावकार स्टेटमेंटवर आपोआप दिसेल.
+                </p>
+              )}
+              {waFormError && (
+                <p className="text-[13px] font-semibold text-[#B91C1C]">{waFormError}</p>
+              )}
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <button
+                type="submit"
+                disabled={submitting || newWaMobile.length !== 10}
+                className="flex-1 h-13 rounded-2xl bg-[#0B5D46] text-white font-bold text-[16px] hover:bg-[#084735] disabled:opacity-50 cursor-pointer"
+              >
+                {submitting ? 'सेव्ह होत आहे...' : 'नंबर सेव्ह करा'}
+              </button>
+              {newWaMobile.length === 10 && (
+                <a
+                  href={`https://wa.me/91${newWaMobile}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-13 px-4 rounded-2xl bg-[#25D366] text-white font-bold text-[14px] inline-flex items-center justify-center gap-1.5 hover:bg-[#1FB858] whitespace-nowrap"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>तपासा</span>
+                </a>
+              )}
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Seed First Example Account Modal (सुरज पवार फायनान्स) */}
       {seedPinModal && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
           <button
@@ -689,7 +889,7 @@ export function SuperAdminPanel({
             </div>
             <div>
               <label className="block text-[14px] font-semibold text-[#334842] mb-1.5">
-                तुषार जाधव यांच्यासाठी ४-६ अंकी PIN सेट करा
+                सुरज पवार यांच्यासाठी ४-६ अंकी PIN सेट करा
               </label>
               <input
                 type="password"
@@ -713,6 +913,18 @@ export function SuperAdminPanel({
           </form>
         </div>
       )}
+
+      {/* Per-Tenant Hapta Plan Config Modal */}
+      <HaptaPlanModal
+        tenant={haptaModalTenant}
+        onClose={() => setHaptaModalTenant(null)}
+        onSave={async (tenantId: string, config: HaptaConfig) => {
+          await updateTenantHaptaConfig(tenantId, config);
+          setHaptaModalTenant(null);
+          await onRefresh();
+          onToast(`हप्ता प्लॅन अपडेट झाला (${config.planTitle}).`);
+        }}
+      />
     </div>
   );
 }

@@ -12,11 +12,11 @@
 1. **Cross-tenant read**: Owner of `tenant_b` querying `customers` with `tenant_id == 'tenant_a'`.
 2. **Cross-tenant write**: Owner of `tenant_a` creating a `loan` with `tenant_id: 'tenant_b'`.
 3. **Tenant ID mutation**: Owner updating a `payment` to change `tenant_id` from `'tenant_a'` to `'tenant_b'`.
-4. **Super Admin ledger tampering**: Super Admin (`role: 'super_admin'`) trying to `update` or `create` a `payment` or `loan` in `tenant_tushar_jadhav`.
+4. **Super Admin ledger tampering**: Super Admin (`role: 'super_admin'`) trying to `update` or `create` a `payment` or `loan` in `tenant_suraj_pawar`.
 5. **Collector expense leak**: Collector trying to `list` `/expenses` for their tenant.
 6. **Collector cross-assignment read**: Collector A trying to `get` a customer assigned to Collector B.
 7. **Collector privilege escalation**: Collector updating their own `/users/{userId}` document to `role: 'owner'`.
-8. **Self-assigned authProfile**: Random Google user creating `/authProfiles/{theirUid}` with `role: 'owner'` and `tenant_id: 'tenant_tushar_jadhav'` without an invite.
+8. **Self-assigned authProfile**: Random Google user creating `/authProfiles/{theirUid}` with `role: 'owner'` and `tenant_id: 'tenant_suraj_pawar'` without an invite.
 9. **Blocked tenant write**: Owner of a `blocked` tenant trying to create a `customer`.
 10. **Expired plan write**: Owner of a tenant whose `expiresAt` is in the past trying to record a `payment`.
 11. **Shadow field injection**: Creating a `customer` with extra ghost field `isVerified: true`.

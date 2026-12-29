@@ -16,6 +16,7 @@ import {
   X,
   Phone,
   Ban,
+  Landmark,
 } from 'lucide-react';
 import {
   AppUserRecord,
@@ -25,6 +26,9 @@ import {
   ExpenseRecord,
   FrequencyType,
   LoanRecord,
+  SawkarLoanRecord,
+  SawkarPaymentRecord,
+  SawkarPaymentType,
   TenantRecord,
 } from '../types';
 import { calculateDashboardSummary, EXAMPLE_TENANT_SEED, getTodayStatus } from '../data/sampleData';
@@ -42,14 +46,20 @@ import {
   assignCustomerToCollector,
   createCollector,
   createCustomerWithLoan,
+  createSawkarLoan,
   deleteTenantExpense,
+  getTenantHaptaConfig,
   recordLoanPayment,
+  recordSawkarPayment,
   seedTusharSampleLedger,
   toggleCollectorStatus,
 } from '../services/firestoreService';
 import { ProgressRing } from './ProgressRing';
 import { CollectionRow } from './CollectionRow';
 import { QuickCollectSheet } from './QuickCollectSheet';
+import { BrandLogo } from './BrandLogo';
+import { SawkarSection } from './SawkarSection';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface TenantDashboardProps {
   tenant: TenantRecord;
@@ -58,6 +68,8 @@ interface TenantDashboardProps {
   loans: LoanRecord[];
   teamUsers: AppUserRecord[];
   expenses: ExpenseRecord[];
+  sawkarLoans: SawkarLoanRecord[];
+  sawkarPayments: SawkarPaymentRecord[];
   loading: boolean;
   canReturnToSuperAdmin: boolean;
   onReturnToSuperAdmin: () => void;
@@ -66,7 +78,7 @@ interface TenantDashboardProps {
   onToast: (msg: string) => void;
 }
 
-type OwnerTab = 'dashboard' | 'team' | 'expenses';
+type OwnerTab = 'dashboard' | 'sawkar' | 'team' | 'expenses';
 
 export function TenantDashboard({
   tenant,
@@ -75,6 +87,8 @@ export function TenantDashboard({
   loans,
   teamUsers,
   expenses,
+  sawkarLoans,
+  sawkarPayments,
   loading,
   canReturnToSuperAdmin,
   onReturnToSuperAdmin,
@@ -144,30 +158,56 @@ export function TenantDashboard({
     [expenses]
   );
 
+  const haptaConfig = useMemo(() => getTenantHaptaConfig(tenant), [tenant]);
   const parsedFileAmount = Math.max(0, Number(fileAmount) || 0);
-  const autoDisbursed = Math.round(parsedFileAmount * 0.8);
-  const autoDaily = Math.round(parsedFileAmount / 100);
-  const autoWeekly = autoDaily * 7;
+  const autoDisbursed = Math.round((parsedFileAmount * haptaConfig.disbursedPercent) / 100);
+  const autoDaily = Math.round(parsedFileAmount / haptaConfig.totalDays);
+  const autoWeekly = autoDaily * haptaConfig.weeklyMultiplier;
+
+  const effectiveFrequency: FrequencyType = haptaConfig.allowedFrequencies.includes(frequency)
+    ? frequency
+    : haptaConfig.allowedFrequencies[0];
 
   const todayDateLabel = useMemo(() => formatMarathiDate(), []);
   const monthName = useMemo(() => getMarathiMonthName(), []);
 
+  const formatActionError = (err: unknown, fallback: string): string => {
+    const raw = err instanceof Error ? err.message : String(err ?? '');
+    if (raw.includes('permission-denied') || raw.includes('Missing or insufficient permissions')) {
+      return 'सेव्ह करण्याची परवानगी नाकारली गेली. कृपया खात्याची स्थिती किंवा लॉगिन तपासून पुन्हा प्रयत्न करा.';
+    }
+    if (raw && !raw.trim().startsWith('{')) {
+      return raw;
+    }
+    return fallback;
+  };
+
   const handleSavePayment = async (loan: LoanRecord, amount: number) => {
-    await recordLoanPayment({
-      loan,
-      amount,
-      collectedByUserId: profile.appUserId,
-      collectedByName: profile.name,
-    });
-    setSelectedLoan(null);
-    await onRefresh();
-    onToast(`${loan.customerName} यांचा हप्ता ${formatRupeeMr(amount)} जमा झाला.`);
+    try {
+      await recordLoanPayment({
+        loan,
+        amount,
+        collectedByUserId: profile.appUserId,
+        collectedByName: profile.name,
+      });
+      setSelectedLoan(null);
+      await onRefresh();
+      onToast(`${loan.customerName} यांचा हप्ता ${formatRupeeMr(amount)} जमा झाला.`);
+    } catch (err) {
+      onToast(formatActionError(err, 'हप्ता जमा करताना अडचण आली. कृपया पुन्हा प्रयत्न करा.'));
+    }
   };
 
   const handleCreateCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!custName.trim() || !isValidMobileNumber(custMobile) || parsedFileAmount <= 0) {
-      onToast('कृपया योग्य नाव, १० अंकी मोबाईल व रक्कम टाका.');
+    if (custName.trim().length < 2 || !isValidMobileNumber(custMobile) || parsedFileAmount <= 0) {
+      onToast('कृपया योग्य नाव (किमान २ अक्षरे), १० अंकी मोबाईल व रक्कम टाका.');
+      return;
+    }
+    if (parsedFileAmount < haptaConfig.minFileAmount || parsedFileAmount > haptaConfig.maxFileAmount) {
+      onToast(
+        `फाईल रक्कम ${formatRupeeMr(haptaConfig.minFileAmount)} ते ${formatRupeeMr(haptaConfig.maxFileAmount)} मध्ये असावी.`
+      );
       return;
     }
     setBusy(true);
@@ -176,22 +216,25 @@ export function TenantDashboard({
         tenantId: tenant.id,
         name: custName,
         mobile: custMobile,
-        area: custArea || 'मुख्य भाग',
+        area: custArea.trim() || 'मुख्य भाग',
         address: custAddress,
         fileAmount: parsedFileAmount,
-        frequency,
+        frequency: effectiveFrequency,
         assignedCollectorId: assignColId,
+        haptaConfig,
       });
       setCustName('');
       setCustMobile('');
       setCustArea('');
       setCustAddress('');
       setFileAmount('100000');
-      setFrequency('daily');
+      setFrequency(haptaConfig.allowedFrequencies[0]);
       setAssignColId('');
       setShowNewCustomer(false);
       await onRefresh();
       onToast('नवीन ग्राहक व फाईल तयार झाली.');
+    } catch (err) {
+      onToast(formatActionError(err, 'ग्राहक सेव्ह होताना अडचण आली. कृपया पुन्हा प्रयत्न करा.'));
     } finally {
       setBusy(false);
     }
@@ -199,8 +242,8 @@ export function TenantDashboard({
 
   const handleCreateCollector = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!colName.trim() || !isValidMobileNumber(colMobile) || !/^\d{4,6}$/.test(colPin)) {
-      onToast('कृपया नाव, १० अंकी मोबाईल व ४-६ अंकी PIN टाका.');
+    if (colName.trim().length < 2 || !isValidMobileNumber(colMobile) || !/^\d{4,6}$/.test(colPin)) {
+      onToast('कृपया नाव (किमान २ अक्षरे), १० अंकी मोबाईल व ४-६ अंकी PIN टाका.');
       return;
     }
     setBusy(true);
@@ -219,28 +262,34 @@ export function TenantDashboard({
       setShowNewCollector(false);
       await onRefresh();
       onToast('नवीन Collection Boy जोडला गेला.');
+    } catch (err) {
+      onToast(formatActionError(err, 'Collection Boy जोडताना अडचण आली.'));
     } finally {
       setBusy(false);
     }
   };
 
   const handleAssignCustomer = async (customer: CustomerRecord, collectorId: string) => {
-    const linkedLoan = loans.find((l) => l.customerId === customer.id);
-    await assignCustomerToCollector({
-      tenantId: tenant.id,
-      customerId: customer.id,
-      loanId: linkedLoan?.id,
-      collectorId,
-    });
-    await onRefresh();
-    onToast(`${customer.name} यांची नेमणूक अपडेट झाली.`);
+    try {
+      const linkedLoan = loans.find((l) => l.customerId === customer.id);
+      await assignCustomerToCollector({
+        tenantId: tenant.id,
+        customerId: customer.id,
+        loanId: linkedLoan?.id,
+        collectorId,
+      });
+      await onRefresh();
+      onToast(`${customer.name} यांची नेमणूक अपडेट झाली.`);
+    } catch (err) {
+      onToast(formatActionError(err, 'नेमणूक अपडेट करताना अडचण आली.'));
+    }
   };
 
   const handleAddExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     const amt = Number(expAmount);
-    if (!expTitle.trim() || amt <= 0) {
-      onToast('कृपया खर्चाचे नाव व रक्कम टाका.');
+    if (expTitle.trim().length < 2 || amt <= 0) {
+      onToast('कृपया खर्चाचे नाव (किमान २ अक्षरे) व रक्कम टाका.');
       return;
     }
     setBusy(true);
@@ -256,6 +305,8 @@ export function TenantDashboard({
       setShowNewExpense(false);
       await onRefresh();
       onToast('खर्च नोंदवला गेला.');
+    } catch (err) {
+      onToast(formatActionError(err, 'खर्च नोंदवताना अडचण आली.'));
     } finally {
       setBusy(false);
     }
@@ -274,6 +325,65 @@ export function TenantDashboard({
       setShowSeedModal(false);
       await onRefresh();
       onToast('५ नमुना ग्राहक आणि १ Collection Boy जोडले गेले.');
+    } catch (err) {
+      onToast(formatActionError(err, 'नमुना ग्राहक भरताना अडचण आली.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateSawkarLoan = async (payload: {
+    existingCustomer: CustomerRecord | null;
+    newCustomer: { name: string; mobile: string; area: string; address: string } | null;
+    principalAmount: number;
+    monthlyRatePercent: number;
+    durationMonths: number;
+    startDate: string;
+    note: string;
+  }): Promise<boolean> => {
+    setBusy(true);
+    try {
+      await createSawkarLoan({
+        tenantId: tenant.id,
+        ...payload,
+      });
+      await onRefresh();
+      onToast('सावकार कर्ज यशस्वीरित्या सेव्ह झाले.');
+      return true;
+    } catch (err) {
+      onToast(formatActionError(err, 'सावकार कर्ज सेव्ह होताना अडचण आली.'));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRecordSawkarPayment = async (payload: {
+    loan: SawkarLoanRecord;
+    paymentType: SawkarPaymentType;
+    interestComponent: number;
+    principalComponent: number;
+    paymentDate: string;
+    note: string;
+  }): Promise<boolean> => {
+    setBusy(true);
+    try {
+      await recordSawkarPayment({
+        ...payload,
+        collectedByUserId: profile.appUserId,
+        collectedByName: profile.name,
+      });
+      await onRefresh();
+      const total = payload.interestComponent + payload.principalComponent;
+      onToast(
+        payload.paymentType === 'settlement'
+          ? `${payload.loan.customerName} यांचे सावकार कर्ज पूर्ण बंद झाले.`
+          : `${payload.loan.customerName} यांची ${formatRupeeMr(total)} जमा नोंद झाली.`
+      );
+      return true;
+    } catch (err) {
+      onToast(formatActionError(err, 'व्याज / मुद्दल नोंद करताना अडचण आली.'));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -303,11 +413,15 @@ export function TenantDashboard({
       {/* Compact Sticky Top Bar */}
       <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-[#E2E8E5]">
         <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-3">
-          <span className="text-[18px] sm:text-[20px] font-bold tracking-tight text-[#0F1F1B] truncate">
-            {tenant.financeName}
-          </span>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <BrandLogo size="sm" />
+            <span className="text-[18px] sm:text-[20px] font-bold tracking-tight text-[#0F1F1B] truncate">
+              {tenant.financeName}
+            </span>
+          </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <PWAInstallButton />
             <button
               type="button"
               onClick={() => setHideAmounts((prev) => !prev)}
@@ -378,7 +492,7 @@ export function TenantDashboard({
 
         {/* Owner Segmented Navigation (Collection Boy sees dashboard/collection only!) */}
         {isOwner && (
-          <div className="flex items-center gap-1 p-1 bg-[#E9EFED] rounded-xl w-fit">
+          <div className="flex items-center gap-1 p-1 bg-[#E9EFED] rounded-xl w-fit max-w-full overflow-x-auto">
             <button
               type="button"
               onClick={() => setActiveTab('dashboard')}
@@ -387,6 +501,16 @@ export function TenantDashboard({
               }`}
             >
               वसुली डॅशबोर्ड
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('sawkar')}
+              className={`min-h-[42px] px-4 rounded-lg text-[14px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                activeTab === 'sawkar' ? 'bg-white text-[#0B5D46] shadow-xs' : 'text-[#425550]'
+              }`}
+            >
+              <Landmark className="w-4 h-4" />
+              <span>सावकार कर्ज ({toDevanagariDigits(sawkarLoans.length)})</span>
             </button>
             <button
               type="button"
@@ -580,6 +704,21 @@ export function TenantDashboard({
           </>
         )}
 
+        {/* TAB: SAWKAR LOAN (Owner Only) */}
+        {isOwner && activeTab === 'sawkar' && (
+          <SawkarSection
+            tenant={tenant}
+            customers={customers}
+            sawkarLoans={sawkarLoans}
+            sawkarPayments={sawkarPayments}
+            hideAmounts={hideAmounts}
+            busy={busy}
+            onCreateSawkarLoan={handleCreateSawkarLoan}
+            onRecordSawkarPayment={handleRecordSawkarPayment}
+            onToast={onToast}
+          />
+        )}
+
         {/* TAB 2: COLLECTION BOY MANAGEMENT (Owner Only) */}
         {isOwner && activeTab === 'team' && (
           <section className="space-y-6">
@@ -631,12 +770,16 @@ export function TenantDashboard({
                       <button
                         type="button"
                         onClick={async () => {
-                          await toggleCollectorStatus(
-                            col.id,
-                            col.status === 'active' ? 'blocked' : 'active'
-                          );
-                          await onRefresh();
-                          onToast(`${col.name} यांची स्थिती अपडेट झाली.`);
+                          try {
+                            await toggleCollectorStatus(
+                              col.id,
+                              col.status === 'active' ? 'blocked' : 'active'
+                            );
+                            await onRefresh();
+                            onToast(`${col.name} यांची स्थिती अपडेट झाली.`);
+                          } catch (err) {
+                            onToast(formatActionError(err, 'स्थिती अपडेट करताना अडचण आली.'));
+                          }
                         }}
                         className="min-h-[42px] px-3 rounded-xl border border-[#D8E0DD] text-[13px] font-semibold inline-flex items-center gap-1 hover:bg-[#F3F6F5] cursor-pointer whitespace-nowrap"
                       >
@@ -732,9 +875,13 @@ export function TenantDashboard({
                         type="button"
                         aria-label="खर्च काढा"
                         onClick={async () => {
-                          await deleteTenantExpense(exp.id);
-                          await onRefresh();
-                          onToast('खर्च काढला.');
+                          try {
+                            await deleteTenantExpense(exp.id);
+                            await onRefresh();
+                            onToast('खर्च काढला.');
+                          } catch (err) {
+                            onToast(formatActionError(err, 'खर्च काढताना अडचण आली.'));
+                          }
                         }}
                         className="w-10 h-10 rounded-xl flex items-center justify-center text-[#B91C1C] hover:bg-[#FEE2E2]/60 cursor-pointer"
                       >
@@ -840,26 +987,43 @@ export function TenantDashboard({
                 <input
                   required
                   type="number"
-                  min={1000}
-                  step={500}
+                  min={haptaConfig.minFileAmount}
+                  max={haptaConfig.maxFileAmount}
+                  step={1}
                   value={fileAmount}
                   onChange={(e) => setFileAmount(e.target.value)}
                   placeholder="फाईल रक्कम *"
                   className="w-full h-12 px-3.5 rounded-xl border border-[#D8E0DD] bg-[#F6F8F7] text-[15px] num-tabular"
                 />
                 <select
-                  value={frequency}
+                  value={effectiveFrequency}
                   onChange={(e) => setFrequency(e.target.value as FrequencyType)}
                   className="w-full h-12 px-3 rounded-xl border border-[#D8E0DD] bg-[#F6F8F7] text-[15px]"
                 >
-                  <option value="daily">रोज हप्ता</option>
-                  <option value="weekly">आठवडा हप्ता</option>
+                  {haptaConfig.allowedFrequencies.includes('daily') && (
+                    <option value="daily">रोज हप्ता</option>
+                  )}
+                  {haptaConfig.allowedFrequencies.includes('weekly') && (
+                    <option value="weekly">आठवडा हप्ता</option>
+                  )}
                 </select>
               </div>
               <div className="bg-[#E8F3EF] rounded-xl p-3.5 text-[13px] text-[#0F1F1B] space-y-1">
-                <div>हातात द्यायची रक्कम (८०%): <strong className="num-tabular">{formatRupeeMr(autoDisbursed)}</strong></div>
+                <div className="font-semibold text-[#0B5D46]">{haptaConfig.planTitle}</div>
                 <div>
-                  हप्ता: <strong className="num-tabular">{formatRupeeMr(frequency === 'daily' ? autoDaily : autoWeekly)}</strong> ({frequency === 'daily' ? 'रोज' : 'आठवडा'}) · नफा: <strong className="num-tabular">{formatRupeeMr(parsedFileAmount - autoDisbursed)}</strong>
+                  हातात द्यायची रक्कम ({toDevanagariDigits(haptaConfig.disbursedPercent)}%):{' '}
+                  <strong className="num-tabular">{formatRupeeMr(autoDisbursed)}</strong>
+                </div>
+                <div>
+                  हप्ता:{' '}
+                  <strong className="num-tabular">
+                    {formatRupeeMr(effectiveFrequency === 'daily' ? autoDaily : autoWeekly)}
+                  </strong>{' '}
+                  ({effectiveFrequency === 'daily' ? 'रोज' : 'आठवडा'} ·{' '}
+                  {toDevanagariDigits(haptaConfig.totalDays)} दिवस) · नफा:{' '}
+                  <strong className="num-tabular">
+                    {formatRupeeMr(parsedFileAmount - autoDisbursed)}
+                  </strong>
                 </div>
               </div>
               {collectors.length > 0 && (
@@ -1018,7 +1182,7 @@ export function TenantDashboard({
         </div>
       )}
 
-      {/* Seed Sample Ledger Modal (runs inside तुषार जाधव फायनान्स as Owner) */}
+      {/* Seed Sample Ledger Modal (runs inside सुरज पवार फायनान्स as Owner) */}
       {showSeedModal && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
           <button

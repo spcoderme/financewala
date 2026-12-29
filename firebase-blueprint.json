@@ -13,6 +13,7 @@
         "plan": { "type": "string", "enum": ["trial_14", "monthly", "yearly"] },
         "expiresAt": { "type": "string", "format": "date-time", "maxLength": 40 },
         "status": { "type": "string", "enum": ["active", "blocked"] },
+        "haptaConfig": { "type": "object", "description": "Super Admin configured installment plan rules (disbursedPercent, totalDays, weeklyMultiplier, allowedFrequencies, minFileAmount, maxFileAmount, planTitle)." },
         "customerCount": { "type": "number" },
         "loanCount": { "type": "number" },
         "paymentCount": { "type": "number" },
@@ -164,6 +165,61 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "tenant_id", "title", "amount", "category", "expenseDate", "createdBy", "createdAt", "updatedAt"]
+    },
+    "SawkarLoan": {
+      "title": "SawkarLoan",
+      "description": "Monthly interest (Sawkar) loan with principal due at maturity and pro-rata daily extra interest.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenant_id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "customerMobile": { "type": "string", "pattern": "^[0-9]{10}$", "minLength": 10, "maxLength": 10 },
+        "customerArea": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "principalAmount": { "type": "number" },
+        "monthlyRatePercent": { "type": "number" },
+        "durationMonths": { "type": "number" },
+        "monthlyInterest": { "type": "number" },
+        "dailyInterest": { "type": "number" },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "maturityDate": { "type": "string", "maxLength": 20 },
+        "interestPaid": { "type": "number" },
+        "principalPaid": { "type": "number" },
+        "lastPaymentDate": { "type": "string", "maxLength": 20 },
+        "closedDate": { "type": "string", "maxLength": 20 },
+        "note": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "enum": ["active", "completed"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenant_id", "customerId", "customerName", "customerMobile", "customerArea", "principalAmount", "monthlyRatePercent", "durationMonths", "monthlyInterest", "dailyInterest", "startDate", "maturityDate", "interestPaid", "principalPaid", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "SawkarPayment": {
+      "title": "SawkarPayment",
+      "description": "Interest, principal, or settlement payment for a SawkarLoan strictly scoped by tenant_id.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenant_id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sawkarLoanId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "paymentType": { "type": "string", "enum": ["interest", "principal", "settlement"] },
+        "interestComponent": { "type": "number" },
+        "principalComponent": { "type": "number" },
+        "amount": { "type": "number" },
+        "paymentDate": { "type": "string", "maxLength": 20 },
+        "collectedByUserId": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "collectedByName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "note": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["recorded", "corrected"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tenant_id", "sawkarLoanId", "customerId", "customerName", "paymentType", "interestComponent", "principalComponent", "amount", "paymentDate", "collectedByUserId", "collectedByName", "status", "createdBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -198,6 +254,14 @@
     "/expenses/{expenseId}": {
       "schema": { "$ref": "Expense" },
       "description": "Business expense records strictly isolated by tenant_id."
+    },
+    "/sawkarLoans/{sawkarLoanId}": {
+      "schema": { "$ref": "SawkarLoan" },
+      "description": "Owner-managed monthly interest (Sawkar) loans isolated by tenant_id."
+    },
+    "/sawkarPayments/{sawkarPaymentId}": {
+      "schema": { "$ref": "SawkarPayment" },
+      "description": "Interest, principal, and settlement ledger for Sawkar loans isolated by tenant_id."
     }
   }
 }

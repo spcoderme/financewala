@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import { CheckCircle2 } from 'lucide-react';
-import { auth, googleProvider, SUPER_ADMIN_EMAIL } from './firebase';
+import { auth, authPersistenceReady, googleProvider, SUPER_ADMIN_EMAIL } from './firebase';
 import {
   AppUserRecord,
   AuthProfileRecord,
@@ -9,6 +9,8 @@ import {
   ExpenseRecord,
   InviteRecord,
   LoanRecord,
+  SawkarLoanRecord,
+  SawkarPaymentRecord,
   TenantRecord,
 } from './types';
 import {
@@ -21,6 +23,8 @@ import {
   listTenantCustomers,
   listTenantExpenses,
   listTenantLoans,
+  listTenantSawkarLoans,
+  listTenantSawkarPayments,
   listTenantUsers,
   SUPER_ADMIN_DEFAULT_PROFILE,
   switchSuperAdminPersona,
@@ -29,6 +33,7 @@ import { isTenantExpired } from './utils/marathi';
 import { AuthGate } from './components/AuthGate';
 import { SuperAdminPanel } from './components/SuperAdminPanel';
 import { TenantDashboard } from './components/TenantDashboard';
+import { OfflineIndicator } from './components/OfflineIndicator';
 
 export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -42,6 +47,42 @@ export default function App() {
   const [pinCheckUser, setPinCheckUser] = useState<AppUserRecord | null>(null);
   const pinVerifiedRef = useRef(false);
 
+  const PIN_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+  const getPinSessionKey = (uid: string, appUserId: string) =>
+    `sp_pin_verified_${uid}_${appUserId}`;
+
+  const isPinSessionValid = (uid: string, appUserId: string): boolean => {
+    try {
+      const raw = window.localStorage.getItem(getPinSessionKey(uid, appUserId));
+      if (!raw) return false;
+      const ts = Number(raw);
+      return Number.isFinite(ts) && Date.now() - ts < PIN_SESSION_TTL_MS;
+    } catch {
+      return false;
+    }
+  };
+
+  const markPinSessionVerified = (uid: string, appUserId: string): void => {
+    try {
+      window.localStorage.setItem(getPinSessionKey(uid, appUserId), String(Date.now()));
+    } catch {
+      // Ignore storage restrictions
+    }
+  };
+
+  const clearPinSessions = (): void => {
+    try {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const k = window.localStorage.key(i);
+        if (k && k.startsWith('sp_pin_verified_')) keysToRemove.push(k);
+      }
+      keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+    } catch {
+      // Ignore storage restrictions
+    }
+  };
+
   // Super Admin state
   const [tenants, setTenants] = useState<TenantRecord[]>([]);
   const [allUsers, setAllUsers] = useState<AppUserRecord[]>([]);
@@ -53,6 +94,8 @@ export default function App() {
   const [tenantLoans, setTenantLoans] = useState<LoanRecord[]>([]);
   const [tenantTeam, setTenantTeam] = useState<AppUserRecord[]>([]);
   const [tenantExpenses, setTenantExpenses] = useState<ExpenseRecord[]>([]);
+  const [tenantSawkarLoans, setTenantSawkarLoans] = useState<SawkarLoanRecord[]>([]);
+  const [tenantSawkarPayments, setTenantSawkarPayments] = useState<SawkarPaymentRecord[]>([]);
   const [tenantLoading, setTenantLoading] = useState(false);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -60,7 +103,36 @@ export default function App() {
   const isSuperAdminEmail =
     !!firebaseUser?.email &&
     firebaseUser.emailVerified &&
-    firebaseUser.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
+    firebaseUser.email.trim().toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
+
+  const formatFriendlyError = (err: unknown): string => {
+    const raw = err instanceof Error ? err.message : String(err);
+    try {
+      const parsed = JSON.parse(raw);
+      if (typeof parsed?.error === 'string') {
+        if (parsed.error.includes('Missing or insufficient permissions')) {
+          return 'परवानगी नाकारली गेली. कृपया योग्य Google खात्याने पुन्हा लॉगिन करा.';
+        }
+        if (
+          parsed.error.includes('client is offline') ||
+          parsed.error.includes('Could not reach Cloud Firestore') ||
+          parsed.error.includes('unavailable')
+        ) {
+          return 'डेटाबेसशी संपर्क होत नाहीये. कृपया इंटरनेट कनेक्शन तपासून पुन्हा प्रयत्न करा.';
+        }
+        return parsed.error;
+      }
+    } catch {
+      // Plain error text
+    }
+    if (
+      raw.includes('client is offline') ||
+      raw.includes('Could not reach Cloud Firestore')
+    ) {
+      return 'डेटाबेसशी संपर्क होत नाहीये. कृपया इंटरनेट कनेक्शन तपासून पुन्हा प्रयत्न करा.';
+    }
+    return raw || 'माहिती लोड करताना अडचण आली.';
+  };
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -74,6 +146,8 @@ export default function App() {
       const [tList, uList] = await Promise.all([listAllTenants(), listAllUsersAdmin()]);
       setTenants(tList);
       setAllUsers(uList);
+    } catch (err) {
+      setToastMessage(formatFriendlyError(err));
     } finally {
       setAdminLoading(false);
     }
@@ -95,17 +169,22 @@ export default function App() {
       setActiveTenant(tDoc);
 
       const colFilter = prof.role === 'collector' ? prof.appUserId : undefined;
-      const [custList, loanList, teamList, expList] = await Promise.all([
-        listTenantCustomers(prof.tenant_id, colFilter),
-        listTenantLoans(prof.tenant_id, colFilter),
-        listTenantUsers(prof.tenant_id),
-        prof.role === 'owner' ? listTenantExpenses(prof.tenant_id) : Promise.resolve([]),
-      ]);
+      const [custList, loanList, teamList, expList, sawkarLoanList, sawkarPayList] =
+        await Promise.all([
+          listTenantCustomers(prof.tenant_id, colFilter),
+          listTenantLoans(prof.tenant_id, colFilter),
+          listTenantUsers(prof.tenant_id),
+          prof.role === 'owner' ? listTenantExpenses(prof.tenant_id) : Promise.resolve([]),
+          prof.role === 'owner' ? listTenantSawkarLoans(prof.tenant_id) : Promise.resolve([]),
+          prof.role === 'owner' ? listTenantSawkarPayments(prof.tenant_id) : Promise.resolve([]),
+        ]);
 
       setTenantCustomers(custList);
       setTenantLoans(loanList);
       setTenantTeam(teamList);
       setTenantExpenses(expList);
+      setTenantSawkarLoans(sawkarLoanList);
+      setTenantSawkarPayments(sawkarPayList);
     } finally {
       setTenantLoading(false);
     }
@@ -132,24 +211,62 @@ export default function App() {
       }
 
       try {
+        const normalizedEmail = user.email.trim().toLowerCase();
+        const isAdmin = normalizedEmail === SUPER_ADMIN_EMAIL.toLowerCase();
         let existingProfile = await getAuthProfile(user.uid);
-        const isAdmin = user.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
 
-        if (!existingProfile && isAdmin) {
-          await switchSuperAdminPersona({
-            ...SUPER_ADMIN_DEFAULT_PROFILE,
-            hasExistingProfile: false,
-          });
-          existingProfile = await getAuthProfile(user.uid);
+        if (isAdmin) {
+          // Always ensure Super Admin profile exists cleanly and opens Super Admin panel
+          if (!existingProfile) {
+            const fallbackProfile: AuthProfileRecord = {
+              uid: user.uid,
+              ...SUPER_ADMIN_DEFAULT_PROFILE,
+              email: normalizedEmail,
+            };
+            try {
+              await switchSuperAdminPersona({
+                ...SUPER_ADMIN_DEFAULT_PROFILE,
+                hasExistingProfile: false,
+              });
+              existingProfile = (await getAuthProfile(user.uid)) ?? fallbackProfile;
+            } catch {
+              existingProfile = fallbackProfile;
+            }
+          }
+
+          // If Super Admin previously switched to a tenant that no longer exists, auto-reset back to super_admin
+          if (existingProfile.role !== 'super_admin') {
+            const tCheck = await getTenantById(existingProfile.tenant_id).catch(() => null);
+            if (!tCheck) {
+              await switchSuperAdminPersona({
+                ...SUPER_ADMIN_DEFAULT_PROFILE,
+                hasExistingProfile: true,
+              }).catch(() => {});
+              existingProfile = {
+                uid: user.uid,
+                ...SUPER_ADMIN_DEFAULT_PROFILE,
+                email: normalizedEmail,
+              };
+            }
+          }
+
+          setProfile(existingProfile);
+
+          if (existingProfile.role === 'super_admin') {
+            pinVerifiedRef.current = true;
+            await loadAdminData();
+            setAuthLoading(false);
+            return;
+          }
         }
 
         if (!existingProfile) {
-          const invite = await getInviteByEmail(user.email);
+          const invite = await getInviteByEmail(normalizedEmail);
           if (invite) {
             setPendingInvite(invite);
           } else {
             setAuthError(
-              'या ईमेलसाठी कोणतेही फायनान्स खाते तयार नाही. कृपया Super Admin किंवा तुमच्या मालकाशी संपर्क साधा.'
+              `या ईमेलसाठी (${normalizedEmail}) कोणतेही फायनान्स खाते तयार नाही. कृपया तुमच्या मालकाशी किंवा व्यवस्थापनाशी संपर्क साधा.`
             );
           }
           setAuthLoading(false);
@@ -158,31 +275,27 @@ export default function App() {
 
         setProfile(existingProfile);
 
-        if (existingProfile.role === 'super_admin' && isAdmin) {
-          pinVerifiedRef.current = true;
-          await loadAdminData();
-        } else {
-          // Load tenant user record to check PIN hash (unless just switched by Super Admin)
-          const tDoc = await getTenantById(existingProfile.tenant_id);
-          if (!tDoc || tDoc.status === 'blocked' || isTenantExpired(tDoc.expiresAt)) {
-            if (tDoc) setBlockedTenant(tDoc);
-            setAuthLoading(false);
-            return;
-          }
-          const tUsers = await listTenantUsers(existingProfile.tenant_id);
-          const myAppUser = tUsers.find((u) => u.id === existingProfile.appUserId) ?? null;
+        // Load tenant user record to check PIN hash (unless just switched by Super Admin)
+        const tDoc = await getTenantById(existingProfile.tenant_id);
+        if (!tDoc || tDoc.status === 'blocked' || isTenantExpired(tDoc.expiresAt)) {
+          if (tDoc) setBlockedTenant(tDoc);
+          setAuthLoading(false);
+          return;
+        }
+        const tUsers = await listTenantUsers(existingProfile.tenant_id);
+        const myAppUser = tUsers.find((u) => u.id === existingProfile.appUserId) ?? null;
 
-          if (!pinVerifiedRef.current && myAppUser && !isAdmin) {
-            setPinCheckUser(myAppUser);
-          } else {
-            pinVerifiedRef.current = true;
-            await loadTenantWorkspace(existingProfile);
-          }
+        const hasValidPinSession =
+          pinVerifiedRef.current || isPinSessionValid(user.uid, existingProfile.appUserId);
+
+        if (!hasValidPinSession && myAppUser && !isAdmin) {
+          setPinCheckUser(myAppUser);
+        } else {
+          pinVerifiedRef.current = true;
+          await loadTenantWorkspace(existingProfile);
         }
       } catch (err) {
-        setAuthError(
-          err instanceof Error ? err.message : 'माहिती लोड करताना अडचण आली.'
-        );
+        setAuthError(formatFriendlyError(err));
       } finally {
         setAuthLoading(false);
       }
@@ -203,9 +316,19 @@ export default function App() {
     setSigningIn(true);
     setAuthError(null);
     try {
+      await authPersistenceReady;
       await signInWithPopup(auth, googleProvider);
-    } catch {
-      setAuthError('Google लॉगिन रद्द झाले किंवा अडचण आली.');
+    } catch (err: unknown) {
+      const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: string }).code) : '';
+      if (code === 'auth/popup-blocked') {
+        setAuthError('ब्राउझरने लॉगिन पॉप-अप ब्लॉक केले आहे. कृपया पॉप-अप Allow करून पुन्हा प्रयत्न करा.');
+      } else if (code === 'auth/popup-closed-by-user') {
+        setAuthError('Google लॉगिन विंडो बंद केली गेली. पुन्हा प्रयत्न करा.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setAuthError('या वेब पत्त्यासाठी Firebase मध्ये लॉगिन परवानगी सुरू नाही (Unauthorized domain).');
+      } else {
+        setAuthError('Google लॉगिन रद्द झाले किंवा अडचण आली. कृपया पुन्हा प्रयत्न करा.');
+      }
     } finally {
       setSigningIn(false);
     }
@@ -213,6 +336,7 @@ export default function App() {
 
   const handleSignOut = async () => {
     pinVerifiedRef.current = false;
+    clearPinSessions();
     setProfile(null);
     setActiveTenant(null);
     setBlockedTenant(null);
@@ -222,6 +346,8 @@ export default function App() {
     setTenantLoans([]);
     setTenantTeam([]);
     setTenantExpenses([]);
+    setTenantSawkarLoans([]);
+    setTenantSawkarPayments([]);
     await signOut(auth);
   };
 
@@ -302,6 +428,9 @@ export default function App() {
         pinCheckUser={pinCheckUser}
         onPinVerified={async () => {
           pinVerifiedRef.current = true;
+          if (firebaseUser && profile) {
+            markPinSessionVerified(firebaseUser.uid, profile.appUserId);
+          }
           setPinCheckUser(null);
           if (profile) {
             await loadTenantWorkspace(profile);
@@ -334,6 +463,8 @@ export default function App() {
           loans={tenantLoans}
           teamUsers={tenantTeam}
           expenses={tenantExpenses}
+          sawkarLoans={tenantSawkarLoans}
+          sawkarPayments={tenantSawkarPayments}
           loading={tenantLoading}
           canReturnToSuperAdmin={isSuperAdminEmail}
           onReturnToSuperAdmin={handleReturnToSuperAdmin}
@@ -357,6 +488,8 @@ export default function App() {
           <span className="truncate">{toastMessage}</span>
         </div>
       )}
+
+      <OfflineIndicator />
     </>
   );
 }

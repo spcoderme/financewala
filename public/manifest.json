@@ -1,0 +1,37 @@
+{
+  "id": "/",
+  "name": "सुरज पवार फायनान्स",
+  "short_name": "पॉवर फायनान्स",
+  "description": "रोज आणि आठवडा हप्ता वसुली, सावकार कर्ज हिशेब, ग्राहक नोंदवही आणि स्टेटमेंट व्यवस्थापन ॲप.",
+  "lang": "mr",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#0B5D46",
+  "background_color": "#F6F8F7",
+  "categories": ["finance", "business", "productivity"],
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "screenshots": [],
+  "prefer_related_applications": false
+}

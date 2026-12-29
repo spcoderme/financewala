@@ -84,3 +84,28 @@
 .pb-safe {
   padding-bottom: max(1rem, env(safe-area-inset-bottom));
 }
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .sawkar-print-area,
+  .sawkar-print-area * {
+    visibility: visible;
+  }
+  .sawkar-print-area {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    max-width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    background: #ffffff !important;
+    padding: 20px !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}

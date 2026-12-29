@@ -27,16 +27,49 @@ import {
   AuthProfileRecord,
   CustomerRecord,
   ExpenseRecord,
+  FrequencyType,
+  HaptaConfig,
   InviteRecord,
   LoanRecord,
   PaymentRecord,
   PlanType,
+  SawkarLoanRecord,
+  SawkarPaymentRecord,
+  SawkarPaymentType,
   TenantRecord,
   UserRole,
 } from '../types';
 import { getPlanDurationDays, getTodayIsoDate } from '../utils/marathi';
 import { hashPin, makeSafeId } from '../utils/pinHash';
+import { addMonthsIso, computeDailyInterest, computeMonthlyInterest } from '../utils/sawkarCalc';
 import { EXAMPLE_TENANT_SEED } from '../data/sampleData';
+
+export const DEFAULT_HAPTA_CONFIG: HaptaConfig = {
+  planTitle: '१०० दिवस · ८०% योजना',
+  disbursedPercent: 80,
+  totalDays: 100,
+  weeklyMultiplier: 7,
+  allowedFrequencies: ['daily', 'weekly'],
+  minFileAmount: 5000,
+  maxFileAmount: 500000,
+};
+
+export function getTenantHaptaConfig(tenant?: TenantRecord | null): HaptaConfig {
+  const cfg = tenant?.haptaConfig;
+  if (!cfg) return DEFAULT_HAPTA_CONFIG;
+  return {
+    planTitle: cfg.planTitle ?? DEFAULT_HAPTA_CONFIG.planTitle,
+    disbursedPercent: cfg.disbursedPercent || DEFAULT_HAPTA_CONFIG.disbursedPercent,
+    totalDays: cfg.totalDays || DEFAULT_HAPTA_CONFIG.totalDays,
+    weeklyMultiplier: cfg.weeklyMultiplier || DEFAULT_HAPTA_CONFIG.weeklyMultiplier,
+    allowedFrequencies:
+      Array.isArray(cfg.allowedFrequencies) && cfg.allowedFrequencies.length > 0
+        ? cfg.allowedFrequencies
+        : DEFAULT_HAPTA_CONFIG.allowedFrequencies,
+    minFileAmount: cfg.minFileAmount || DEFAULT_HAPTA_CONFIG.minFileAmount,
+    maxFileAmount: cfg.maxFileAmount || DEFAULT_HAPTA_CONFIG.maxFileAmount,
+  };
+}
 
 function computeExpiryTimestamp(plan: PlanType, fromDate: Date = new Date()): Timestamp {
   const expiry = new Date(fromDate.getTime());
@@ -187,6 +220,7 @@ export async function createTenantWithOwner(params: {
       plan: params.plan,
       expiresAt: computeExpiryTimestamp(params.plan),
       status: 'active' as AccountStatus,
+      haptaConfig: DEFAULT_HAPTA_CONFIG,
       customerCount: 0,
       loanCount: 0,
       paymentCount: 0,
@@ -258,6 +292,40 @@ export async function updateTenantPlan(tenantId: string, plan: PlanType): Promis
   }
 }
 
+export async function updateTenantHaptaConfig(
+  tenantId: string,
+  config: HaptaConfig
+): Promise<void> {
+  const path = `tenants/${tenantId}`;
+  const cleanFrequencies: FrequencyType[] = Array.from(new Set(config.allowedFrequencies)).filter(
+    (f): f is FrequencyType => f === 'daily' || f === 'weekly'
+  );
+  if (cleanFrequencies.length === 0) {
+    throw new Error('किमान एक हप्ता प्रकार निवडा (रोज किंवा आठवडा).');
+  }
+  const safeConfig: HaptaConfig = {
+    planTitle: config.planTitle.trim().slice(0, 80),
+    disbursedPercent: Math.max(10, Math.min(100, Math.round(config.disbursedPercent))),
+    totalDays: Math.max(7, Math.min(1000, Math.round(config.totalDays))),
+    weeklyMultiplier: Math.max(1, Math.min(30, Math.round(config.weeklyMultiplier))),
+    allowedFrequencies: cleanFrequencies,
+    minFileAmount: Math.max(500, Math.min(50000000, Math.round(config.minFileAmount))),
+    maxFileAmount: Math.max(
+      Math.max(500, Math.round(config.minFileAmount)),
+      Math.min(50000000, Math.round(config.maxFileAmount))
+    ),
+  };
+
+  try {
+    await updateDoc(doc(db, 'tenants', tenantId), {
+      haptaConfig: safeConfig,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function resetUserPin(userId: string, newPin: string): Promise<void> {
   const path = `users/${userId}`;
   const pinHash = await hashPin(newPin);
@@ -271,9 +339,40 @@ export async function resetUserPin(userId: string, newPin: string): Promise<void
   }
 }
 
+export async function updateUserWhatsAppMobile(params: {
+  userId: string;
+  tenantId: string;
+  role: UserRole;
+  mobile: string;
+}): Promise<void> {
+  const cleanMobile = params.mobile.replace(/\D/g, '').trim();
+  if (!/^[0-9]{10}$/.test(cleanMobile)) {
+    throw new Error('कृपया योग्य १० अंकी व्हॉट्सॲप मोबाईल नंबर टाका.');
+  }
+
+  const path = `users/${params.userId}`;
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', params.userId), {
+      mobile: cleanMobile,
+      updatedAt: serverTimestamp(),
+    });
+    // Keep tenant WhatsApp/contact mobile in sync when editing the Finance Owner
+    if (params.role === 'owner') {
+      batch.update(doc(db, 'tenants', params.tenantId), {
+        mobile: cleanMobile,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 /**
  * Seeds the first example account requested by the user:
- * फायनान्स: तुषार जाधव फायनान्स, मालक: तुषार जाधव, मोबाईल: 9158085085, Role: owner
+ * फायनान्स: सुरज पवार फायनान्स, मालक: सुरज पवार, मोबाईल: 9403030164, Role: owner
  * Runs strictly on explicit user button click (never on mount).
  */
 export async function seedExampleTusharTenant(ownerPin: string): Promise<void> {
@@ -297,7 +396,7 @@ export async function seedExampleTusharTenant(ownerPin: string): Promise<void> {
 }
 
 /**
- * Seeds sample customers/loans + 1 sample collector INSIDE तुषार जाधव फायनान्स.
+ * Seeds sample customers/loans + 1 sample collector INSIDE सुरज पवार फायनान्स.
  * Runs strictly while authenticated as Tenant Owner (enforcing that Super Admin cannot write tenant ledger!).
  */
 export async function seedTusharSampleLedger(collectorPin: string): Promise<void> {
@@ -311,7 +410,7 @@ export async function seedTusharSampleLedger(collectorPin: string): Promise<void
   try {
     const batch = writeBatch(db);
 
-    // Create sample Collection Boy in तुषार जाधव फायनान्स
+    // Create sample Collection Boy in सुरज पवार फायनान्स
     batch.set(doc(db, 'users', collectorId), {
       id: collectorId,
       tenant_id: tid,
@@ -394,7 +493,7 @@ export async function seedTusharSampleLedger(collectorPin: string): Promise<void
 
     await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'tenants/tenant_tushar_jadhav');
+    handleFirestoreError(error, OperationType.WRITE, 'tenants/tenant_suraj_pawar');
   }
 }
 
@@ -555,17 +654,32 @@ export async function createCustomerWithLoan(params: {
   area: string;
   address?: string;
   fileAmount: number;
-  frequency: 'daily' | 'weekly';
+  frequency: FrequencyType;
   assignedCollectorId: string;
+  haptaConfig?: HaptaConfig;
 }): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('कृपया लॉगिन करा.');
 
+  const cfg = params.haptaConfig ?? DEFAULT_HAPTA_CONFIG;
   const customerId = makeSafeId('cust');
   const loanId = makeSafeId('loan');
-  const disbursedAmount = Math.round(params.fileAmount * 0.8);
-  const dailyRate = Math.round(params.fileAmount / 100);
-  const installmentAmount = params.frequency === 'daily' ? dailyRate : dailyRate * 7;
+  const safeFileAmount = Math.round(params.fileAmount);
+  const disbursedAmount = Math.max(
+    1,
+    Math.min(safeFileAmount, Math.round((safeFileAmount * cfg.disbursedPercent) / 100))
+  );
+  const dailyRate = Math.max(1, Math.round(safeFileAmount / cfg.totalDays));
+  const installmentAmount = Math.max(
+    1,
+    Math.min(
+      safeFileAmount,
+      params.frequency === 'daily' ? dailyRate : dailyRate * cfg.weeklyMultiplier
+    )
+  );
+  const cleanName = params.name.trim();
+  const cleanMobile = params.mobile.trim();
+  const cleanArea = params.area.trim() || 'मुख्य भाग';
   const today = getTodayIsoDate();
 
   try {
@@ -573,9 +687,9 @@ export async function createCustomerWithLoan(params: {
     batch.set(doc(db, 'customers', customerId), {
       id: customerId,
       tenant_id: params.tenantId,
-      name: params.name.trim(),
-      mobile: params.mobile.trim(),
-      area: params.area.trim(),
+      name: cleanName,
+      mobile: cleanMobile,
+      area: cleanArea,
       address: (params.address ?? '').trim(),
       assignedCollectorId: params.assignedCollectorId,
       status: 'active',
@@ -588,17 +702,17 @@ export async function createCustomerWithLoan(params: {
       id: loanId,
       tenant_id: params.tenantId,
       customerId,
-      customerName: params.name.trim(),
-      customerMobile: params.mobile.trim(),
-      customerArea: params.area.trim(),
+      customerName: cleanName,
+      customerMobile: cleanMobile,
+      customerArea: cleanArea,
       assignedCollectorId: params.assignedCollectorId,
-      fileAmount: params.fileAmount,
+      fileAmount: safeFileAmount,
       disbursedAmount,
       frequency: params.frequency,
       installmentAmount,
       paidAmount: 0,
       startDate: today,
-      totalDays: 100,
+      totalDays: cfg.totalDays,
       completedDays: 0,
       overdueDays: 0,
       todayDue: true,
@@ -776,5 +890,221 @@ export const SUPER_ADMIN_DEFAULT_PROFILE = {
   appUserId: 'user_super_admin',
   role: 'super_admin' as UserRole,
   name: 'मुख्य अ‍ॅडमिन',
-  mobile: '9158085085',
+  mobile: '9403030164',
 };
+
+// ---------- Owner-Only Sawkar Loan Operations ----------
+
+export async function listTenantSawkarLoans(tenantId: string): Promise<SawkarLoanRecord[]> {
+  const path = 'sawkarLoans';
+  try {
+    const q = query(
+      collection(db, path),
+      where('tenant_id', '==', tenantId),
+      limit(200)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as SawkarLoanRecord)
+      .sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function listTenantSawkarPayments(tenantId: string): Promise<SawkarPaymentRecord[]> {
+  const path = 'sawkarPayments';
+  try {
+    const q = query(
+      collection(db, path),
+      where('tenant_id', '==', tenantId),
+      limit(300)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as SawkarPaymentRecord)
+      .sort((a, b) => (b.paymentDate || '').localeCompare(a.paymentDate || ''));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createSawkarLoan(params: {
+  tenantId: string;
+  existingCustomer?: CustomerRecord | null;
+  newCustomer?: {
+    name: string;
+    mobile: string;
+    area: string;
+    address?: string;
+  } | null;
+  principalAmount: number;
+  monthlyRatePercent: number;
+  durationMonths: number;
+  startDate: string;
+  note?: string;
+}): Promise<string> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('कृपया लॉगिन करा.');
+
+  const safePrincipal = Math.round(params.principalAmount);
+  const safeRate = Math.round(params.monthlyRatePercent * 100) / 100;
+  const safeMonths = Math.max(1, Math.min(120, Math.round(params.durationMonths)));
+  const monthlyInterest = Math.min(
+    safePrincipal,
+    Math.max(0, Math.round(computeMonthlyInterest(safePrincipal, safeRate)))
+  );
+  const dailyInterest = Math.min(
+    monthlyInterest,
+    Math.max(0, Math.round(computeDailyInterest(safePrincipal, safeRate)))
+  );
+  const startDate = params.startDate || getTodayIsoDate();
+  const maturityDate = addMonthsIso(startDate, safeMonths);
+
+  const isNewCustomer = !params.existingCustomer;
+  if (isNewCustomer && !params.newCustomer) {
+    throw new Error('कृपया विद्यमान ग्राहक निवडा किंवा नवीन ग्राहकाची माहिती भरा.');
+  }
+
+  const customerId = isNewCustomer ? makeSafeId('cust') : params.existingCustomer!.id;
+  const customerName = isNewCustomer
+    ? params.newCustomer!.name.trim()
+    : params.existingCustomer!.name.trim();
+  const customerMobile = isNewCustomer
+    ? params.newCustomer!.mobile.trim()
+    : params.existingCustomer!.mobile.trim();
+  const customerArea = isNewCustomer
+    ? params.newCustomer!.area.trim() || 'मुख्य भाग'
+    : params.existingCustomer!.area.trim() || 'मुख्य भाग';
+  const loanId = makeSafeId('sawkar');
+
+  try {
+    const batch = writeBatch(db);
+
+    if (isNewCustomer) {
+      batch.set(doc(db, 'customers', customerId), {
+        id: customerId,
+        tenant_id: params.tenantId,
+        name: customerName,
+        mobile: customerMobile,
+        area: customerArea,
+        address: (params.newCustomer!.address ?? '').trim(),
+        assignedCollectorId: '',
+        status: 'active',
+        createdBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    batch.set(doc(db, 'sawkarLoans', loanId), {
+      id: loanId,
+      tenant_id: params.tenantId,
+      customerId,
+      customerName,
+      customerMobile,
+      customerArea,
+      principalAmount: safePrincipal,
+      monthlyRatePercent: safeRate,
+      durationMonths: safeMonths,
+      monthlyInterest,
+      dailyInterest,
+      startDate,
+      maturityDate,
+      interestPaid: 0,
+      principalPaid: 0,
+      lastPaymentDate: '',
+      closedDate: '',
+      note: (params.note ?? '').trim().slice(0, 240),
+      status: 'active',
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.update(doc(db, 'tenants', params.tenantId), {
+      ...(isNewCustomer ? { customerCount: increment(1) } : {}),
+      loanCount: increment(1),
+      totalDisbursed: increment(safePrincipal),
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    return loanId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `sawkarLoans/${loanId}`);
+  }
+}
+
+export async function recordSawkarPayment(params: {
+  loan: SawkarLoanRecord;
+  paymentType: SawkarPaymentType;
+  interestComponent: number;
+  principalComponent: number;
+  paymentDate: string;
+  collectedByUserId: string;
+  collectedByName: string;
+  note?: string;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('कृपया लॉगिन करा.');
+
+  const { loan } = params;
+  const intComp = Math.max(0, Math.round(params.interestComponent));
+  const remainingPrincipal = Math.max(0, loan.principalAmount - loan.principalPaid);
+  const prinComp = Math.min(remainingPrincipal, Math.max(0, Math.round(params.principalComponent)));
+  const totalAmount = intComp + prinComp;
+
+  if (totalAmount <= 0) {
+    throw new Error('कृपया ₹० पेक्षा जास्त रक्कम टाका.');
+  }
+
+  const newInterestPaid = loan.interestPaid + intComp;
+  const newPrincipalPaid = loan.principalPaid + prinComp;
+  const isSettled =
+    params.paymentType === 'settlement' || newPrincipalPaid >= loan.principalAmount;
+  const paymentDate = params.paymentDate || getTodayIsoDate();
+  const paymentId = makeSafeId('spay');
+
+  try {
+    const batch = writeBatch(db);
+
+    batch.set(doc(db, 'sawkarPayments', paymentId), {
+      id: paymentId,
+      tenant_id: loan.tenant_id,
+      sawkarLoanId: loan.id,
+      customerId: loan.customerId,
+      customerName: loan.customerName,
+      paymentType: params.paymentType,
+      interestComponent: intComp,
+      principalComponent: prinComp,
+      amount: totalAmount,
+      paymentDate,
+      collectedByUserId: params.collectedByUserId,
+      collectedByName: params.collectedByName,
+      note: (params.note ?? '').trim().slice(0, 200),
+      status: 'recorded',
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.update(doc(db, 'sawkarLoans', loan.id), {
+      interestPaid: newInterestPaid,
+      principalPaid: newPrincipalPaid,
+      lastPaymentDate: paymentDate,
+      ...(isSettled ? { status: 'completed', closedDate: paymentDate } : {}),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.update(doc(db, 'tenants', loan.tenant_id), {
+      paymentCount: increment(1),
+      totalCollected: increment(totalAmount),
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `sawkarPayments/${paymentId}`);
+  }
+}

@@ -71,15 +71,15 @@ export function calculateDashboardSummary(
 
 /**
  * First example tenant details requested by the user:
- * फायनान्स: तुषार जाधव फायनान्स, मालक: तुषार जाधव, मोबाईल: 9158085085, Role: owner
+ * फायनान्स: सुरज पवार फायनान्स, मालक: सुरज पवार, मोबाईल: 9403030164, Role: owner
  */
 export const EXAMPLE_TENANT_SEED = {
-  tenantId: 'tenant_tushar_jadhav',
-  ownerUserId: 'user_tushar_owner',
+  tenantId: 'tenant_suraj_pawar',
+  ownerUserId: 'user_suraj_owner',
   collectorUserId: 'user_ravi_collector',
-  financeName: 'तुषार जाधव फायनान्स',
-  ownerName: 'तुषार जाधव',
-  ownerMobile: '9158085085',
+  financeName: 'सुरज पवार फायनान्स',
+  ownerName: 'सुरज पवार',
+  ownerMobile: '9403030164',
   collectorName: 'रवी कांबळे',
   collectorMobile: '9822001122',
   sampleLoans: [

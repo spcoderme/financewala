@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="सुरज पवार फायनान्स">
+  <rect width="128" height="128" rx="28" fill="#0B5D46" />
+  <rect x="10" y="10" width="108" height="108" rx="22" fill="none" stroke="#6EE7B7" stroke-opacity="0.35" stroke-width="3" />
+  <text x="64" y="84" text-anchor="middle" font-family="Noto Sans Devanagari, sans-serif" font-size="68" font-weight="800" fill="#FFFFFF">₹</text>
+</svg>

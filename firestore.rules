@@ -40,9 +40,11 @@ service cloud.firestore {
       return val is string && val.size() >= 8 && val.size() <= 20;
     }
 
-    // Bootstrapped Platform Super Admin
+    // Bootstrapped Platform Super Admin (case-insensitive)
     function isSuperAdminEmail() {
-      return isVerifiedUser() && request.auth.token.email == 'spcoderme@gmail.com';
+      return isVerifiedUser() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'spcoderme@gmail.com';
     }
 
     function authProfilePath() {
@@ -103,6 +105,28 @@ service cloud.firestore {
     }
 
     // ---------- Entity Validation Blueprints ----------
+    function isValidHaptaConfig(cfg) {
+      return cfg is map &&
+        cfg.keys().hasAll([
+          'disbursedPercent', 'totalDays', 'weeklyMultiplier',
+          'allowedFrequencies', 'minFileAmount', 'maxFileAmount', 'planTitle'
+        ]) &&
+        cfg.keys().hasOnly([
+          'disbursedPercent', 'totalDays', 'weeklyMultiplier',
+          'allowedFrequencies', 'minFileAmount', 'maxFileAmount', 'planTitle'
+        ]) &&
+        cfg.disbursedPercent is number && cfg.disbursedPercent >= 10 && cfg.disbursedPercent <= 100 &&
+        cfg.totalDays is number && cfg.totalDays >= 7 && cfg.totalDays <= 1000 &&
+        cfg.weeklyMultiplier is number && cfg.weeklyMultiplier >= 1 && cfg.weeklyMultiplier <= 30 &&
+        cfg.allowedFrequencies is list &&
+        cfg.allowedFrequencies.size() >= 1 &&
+        cfg.allowedFrequencies.size() <= 2 &&
+        cfg.allowedFrequencies.hasOnly(['daily', 'weekly']) &&
+        cfg.minFileAmount is number && cfg.minFileAmount >= 500 && cfg.minFileAmount <= 50000000 &&
+        cfg.maxFileAmount is number && cfg.maxFileAmount >= cfg.minFileAmount && cfg.maxFileAmount <= 50000000 &&
+        isValidString(cfg.planTitle, 0, 80);
+    }
+
     function isValidTenant(data) {
       return data.keys().hasAll([
           'id', 'financeName', 'ownerName', 'mobile', 'plan',
@@ -110,7 +134,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'financeName', 'ownerName', 'mobile', 'ownerEmail', 'plan',
-          'expiresAt', 'status', 'customerCount', 'loanCount', 'paymentCount',
+          'expiresAt', 'status', 'haptaConfig', 'customerCount', 'loanCount', 'paymentCount',
           'totalDisbursed', 'totalCollected', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
@@ -121,6 +145,7 @@ service cloud.firestore {
         data.plan in ['trial_14', 'monthly', 'yearly'] &&
         data.expiresAt is timestamp &&
         data.status in ['active', 'blocked'] &&
+        (!('haptaConfig' in data) || isValidHaptaConfig(data.haptaConfig)) &&
         (!('customerCount' in data) || (data.customerCount is number && data.customerCount >= 0)) &&
         (!('loanCount' in data) || (data.loanCount is number && data.loanCount >= 0)) &&
         (!('paymentCount' in data) || (data.paymentCount is number && data.paymentCount >= 0)) &&
@@ -301,6 +326,77 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidSawkarLoan(data) {
+      return data.keys().hasAll([
+          'id', 'tenant_id', 'customerId', 'customerName', 'customerMobile',
+          'customerArea', 'principalAmount', 'monthlyRatePercent', 'durationMonths',
+          'monthlyInterest', 'dailyInterest', 'startDate', 'maturityDate',
+          'interestPaid', 'principalPaid', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenant_id', 'customerId', 'customerName', 'customerMobile',
+          'customerArea', 'principalAmount', 'monthlyRatePercent', 'durationMonths',
+          'monthlyInterest', 'dailyInterest', 'startDate', 'maturityDate',
+          'interestPaid', 'principalPaid', 'lastPaymentDate', 'closedDate',
+          'note', 'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.tenant_id) &&
+        isValidId(data.customerId) &&
+        isValidString(data.customerName, 2, 100) &&
+        isValidMobile(data.customerMobile) &&
+        isValidString(data.customerArea, 1, 100) &&
+        data.principalAmount is number && data.principalAmount > 0 && data.principalAmount <= 50000000 &&
+        data.monthlyRatePercent is number && data.monthlyRatePercent > 0 && data.monthlyRatePercent <= 50 &&
+        data.durationMonths is number && data.durationMonths >= 1 && data.durationMonths <= 120 &&
+        data.monthlyInterest is number && data.monthlyInterest >= 0 && data.monthlyInterest <= data.principalAmount &&
+        data.dailyInterest is number && data.dailyInterest >= 0 && data.dailyInterest <= data.monthlyInterest &&
+        isValidDateStr(data.startDate) &&
+        isValidDateStr(data.maturityDate) &&
+        data.interestPaid is number && data.interestPaid >= 0 && data.interestPaid <= 50000000 &&
+        data.principalPaid is number && data.principalPaid >= 0 && data.principalPaid <= data.principalAmount &&
+        (!('lastPaymentDate' in data) || isValidString(data.lastPaymentDate, 0, 20)) &&
+        (!('closedDate' in data) || isValidString(data.closedDate, 0, 20)) &&
+        (!('note' in data) || isValidString(data.note, 0, 240)) &&
+        data.status in ['active', 'completed'] &&
+        isValidString(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSawkarPayment(data) {
+      return data.keys().hasAll([
+          'id', 'tenant_id', 'sawkarLoanId', 'customerId', 'customerName',
+          'paymentType', 'interestComponent', 'principalComponent', 'amount',
+          'paymentDate', 'collectedByUserId', 'collectedByName',
+          'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tenant_id', 'sawkarLoanId', 'customerId', 'customerName',
+          'paymentType', 'interestComponent', 'principalComponent', 'amount',
+          'paymentDate', 'collectedByUserId', 'collectedByName', 'note',
+          'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.tenant_id) &&
+        isValidId(data.sawkarLoanId) &&
+        isValidId(data.customerId) &&
+        isValidString(data.customerName, 2, 100) &&
+        data.paymentType in ['interest', 'principal', 'settlement'] &&
+        data.interestComponent is number && data.interestComponent >= 0 && data.interestComponent <= 50000000 &&
+        data.principalComponent is number && data.principalComponent >= 0 && data.principalComponent <= 50000000 &&
+        data.amount is number && data.amount > 0 && data.amount <= 50000000 &&
+        data.amount == data.interestComponent + data.principalComponent &&
+        isValidDateStr(data.paymentDate) &&
+        isValidId(data.collectedByUserId) &&
+        isValidString(data.collectedByName, 2, 100) &&
+        (!('note' in data) || isValidString(data.note, 0, 200)) &&
+        data.status in ['recorded', 'corrected'] &&
+        isValidString(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // ---------- Collection 1: /tenants/{tenantId} ----------
     match /tenants/{tenantId} {
       allow get: if isValidId(tenantId) && (
@@ -323,11 +419,11 @@ service cloud.firestore {
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          // Super Admin manages plan, expiry, status, name, owner details
+          // Super Admin manages plan, expiry, status, haptaConfig, name, owner details
           (isActiveSuperAdmin() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'financeName', 'ownerName', 'mobile', 'ownerEmail',
-              'plan', 'expiresAt', 'status', 'customerCount',
+              'plan', 'expiresAt', 'status', 'haptaConfig', 'customerCount',
               'loanCount', 'paymentCount', 'totalDisbursed', 'totalCollected', 'updatedAt'
             ])
           ) ||
@@ -406,11 +502,11 @@ service cloud.firestore {
           (isSuperAdminEmail() && request.auth.uid == uid) ||
           // Invited user can claim ONLY their exact invite
           (request.auth.uid == uid &&
-            incoming().email == request.auth.token.email &&
-            exists(/databases/$(database)/documents/invites/$(request.auth.token.email)) &&
-            get(/databases/$(database)/documents/invites/$(request.auth.token.email)).data.tenant_id == incoming().tenant_id &&
-            get(/databases/$(database)/documents/invites/$(request.auth.token.email)).data.appUserId == incoming().appUserId &&
-            get(/databases/$(database)/documents/invites/$(request.auth.token.email)).data.role == incoming().role
+            incoming().email.lower() == request.auth.token.email.lower() &&
+            exists(/databases/$(database)/documents/invites/$(request.auth.token.email.lower())) &&
+            get(/databases/$(database)/documents/invites/$(request.auth.token.email.lower())).data.tenant_id == incoming().tenant_id &&
+            get(/databases/$(database)/documents/invites/$(request.auth.token.email.lower())).data.appUserId == incoming().appUserId &&
+            get(/databases/$(database)/documents/invites/$(request.auth.token.email.lower())).data.role == incoming().role
           )
         );
       allow update: if isValidId(uid) &&
@@ -431,14 +527,14 @@ service cloud.firestore {
     match /invites/{emailKey} {
       allow get: if isVerifiedUser() && (
         isSuperAdminEmail() ||
-        request.auth.token.email == emailKey
+        request.auth.token.email.lower() == emailKey.lower()
       );
       allow list: if isSuperAdminEmail() || (
         hasAuthProfile() && myRole() == 'owner' && existing().tenant_id == myTenantId()
       );
       allow create: if isVerifiedUser() &&
         isValidInvite(incoming()) &&
-        incoming().email == emailKey &&
+        incoming().email.lower() == emailKey.lower() &&
         incoming().createdBy == request.auth.uid &&
         incoming().createdAt == request.time && (
           isActiveSuperAdmin() ||
@@ -448,7 +544,7 @@ service cloud.firestore {
       allow delete: if isVerifiedUser() && (
         isActiveSuperAdmin() ||
         (hasAuthProfile() && myRole() == 'owner' && existing().tenant_id == myTenantId()) ||
-        request.auth.token.email == emailKey
+        request.auth.token.email.lower() == emailKey.lower()
       );
     }
 
@@ -500,8 +596,8 @@ service cloud.firestore {
         isValidLoan(incoming()) &&
         incoming().id == loanId &&
         isTenantOwner(incoming().tenant_id) &&
-        exists(/databases/$(database)/documents/customers/$(incoming().customerId)) &&
-        get(/databases/$(database)/documents/customers/$(incoming().customerId)).data.tenant_id == incoming().tenant_id &&
+        existsAfter(/databases/$(database)/documents/customers/$(incoming().customerId)) &&
+        getAfter(/databases/$(database)/documents/customers/$(incoming().customerId)).data.tenant_id == incoming().tenant_id &&
         incoming().createdBy == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
@@ -602,6 +698,73 @@ service cloud.firestore {
           'title', 'amount', 'category', 'expenseDate', 'note', 'updatedAt'
         ]);
       allow delete: if isValidId(expenseId) && isTenantOwner(existing().tenant_id);
+    }
+
+    // ---------- Collection 9: /sawkarLoans/{sawkarLoanId} ----------
+    match /sawkarLoans/{sawkarLoanId} {
+      // Strictly tenant owner only. Super Admin & Collectors cannot view/modify Sawkar ledgers.
+      allow get: if isValidId(sawkarLoanId) && isTenantOwner(existing().tenant_id);
+      allow list: if hasAuthProfile() &&
+        myRole() == 'owner' &&
+        existing().tenant_id == myTenantId();
+      allow create: if isValidId(sawkarLoanId) &&
+        isValidSawkarLoan(incoming()) &&
+        incoming().id == sawkarLoanId &&
+        isTenantOwner(incoming().tenant_id) &&
+        existsAfter(/databases/$(database)/documents/customers/$(incoming().customerId)) &&
+        getAfter(/databases/$(database)/documents/customers/$(incoming().customerId)).data.tenant_id == incoming().tenant_id &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(sawkarLoanId) &&
+        isValidSawkarLoan(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().tenant_id == existing().tenant_id &&
+        incoming().customerId == existing().customerId &&
+        incoming().principalAmount == existing().principalAmount &&
+        incoming().monthlyRatePercent == existing().monthlyRatePercent &&
+        incoming().durationMonths == existing().durationMonths &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isTenantOwner(existing().tenant_id) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'customerName', 'customerMobile', 'customerArea',
+          'interestPaid', 'principalPaid', 'lastPaymentDate',
+          'closedDate', 'note', 'status', 'updatedAt'
+        ]);
+      allow delete: if false; // Preserve complete Sawkar statement history
+    }
+
+    // ---------- Collection 10: /sawkarPayments/{sawkarPaymentId} ----------
+    match /sawkarPayments/{sawkarPaymentId} {
+      allow get: if isValidId(sawkarPaymentId) && isTenantOwner(existing().tenant_id);
+      allow list: if hasAuthProfile() &&
+        myRole() == 'owner' &&
+        existing().tenant_id == myTenantId();
+      allow create: if isValidId(sawkarPaymentId) &&
+        isValidSawkarPayment(incoming()) &&
+        incoming().id == sawkarPaymentId &&
+        isTenantOwner(incoming().tenant_id) &&
+        exists(/databases/$(database)/documents/sawkarLoans/$(incoming().sawkarLoanId)) &&
+        get(/databases/$(database)/documents/sawkarLoans/$(incoming().sawkarLoanId)).data.tenant_id == incoming().tenant_id &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(sawkarPaymentId) &&
+        isValidSawkarPayment(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().tenant_id == existing().tenant_id &&
+        incoming().sawkarLoanId == existing().sawkarLoanId &&
+        incoming().customerId == existing().customerId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isTenantOwner(existing().tenant_id) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'note', 'status', 'updatedAt'
+        ]);
+      allow delete: if false; // Preserve audit trail for statements
     }
   }
 }
